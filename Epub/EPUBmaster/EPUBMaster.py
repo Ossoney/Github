@@ -1,23 +1,28 @@
+import os
 import sys
 import time
-from epub_modules.utils import logger, get_system_language, clear_screen, print_banner, input_path
+import argparse
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from typing import Optional, Tuple, Dict, Any, List
+
+from epub_modules.utils import (
+    logger, get_system_language, clear_screen, print_banner,
+    input_path, load_config, save_config, metadata_cache
+)
 from epub_modules.renamer import RenamerModule
 from epub_modules.optimizer import OptimizerModule
 from epub_modules.lang_cleaner import LangCleanerModule
 from epub_modules.dupe_finder import DupeFinderModule
 from epub_modules.stats import StatsModule
 
-# =========================================================
-# CACHE DE DIAGNÓSTICO
-# =========================================================
-
-DIAGNOSTICS_CACHE_TTL = 30  # segundos
-
 class EPUBMasterApp:
-    def __init__(self):
+    def __init__(self, folder_path: Optional[str] = None, dry_run: bool = False, recursive: Optional[bool] = None):
         self.lang = get_system_language()
-        self.folder_path = None
-        self.dry_run = False
+        self.config = load_config()
+        self.folder_path = folder_path
+        self.dry_run = dry_run
+        self.recursive = recursive if recursive is not None else self.config.get("recursive_scan", False)
 
         # Módulos
         self.renamer = RenamerModule()
@@ -29,8 +34,9 @@ class EPUBMasterApp:
         # Cache de diagnóstico
         self._diag_cache = None
         self._diag_cache_time = 0
+        self.diagnostics_ttl = int(self.config.get("diagnostics_cache_ttl", 30))
 
-    def select_folder(self):
+    def select_folder(self) -> None:
         clear_screen()
         print_banner("EPUB MASTER SUITE - CONFIGURACIÓN")
         print("Por favor, selecciona la carpeta donde tienes tu biblioteca de libros.")
@@ -38,43 +44,45 @@ class EPUBMasterApp:
         logger.set_folder(self.folder_path)
         self._invalidate_cache()
 
-    def _invalidate_cache(self):
+    def _invalidate_cache(self) -> None:
         self._diag_cache = None
         self._diag_cache_time = 0
 
     def run_diagnostics(self):
         now = time.time()
-        if self._diag_cache and (now - self._diag_cache_time) < DIAGNOSTICS_CACHE_TTL:
+        if self._diag_cache and (now - self._diag_cache_time) < self.diagnostics_ttl:
             clear_screen()
             print_banner("ANÁLISIS DE BIBLIOTECA")
-            print(f"Analizando: {self.folder_path}\n")
+            rec_tag = " [Subcarpetas: SÍ]" if self.recursive else " [Solo raíz]"
+            print(f"Analizando: {self.folder_path}{rec_tag}\n")
             stats_rename, stats_dupe, stats_lang, stats_opt = self._diag_cache
-            print(f"1. Nombres:    Detectados ~{stats_rename['needs_action']} {stats_rename['description']}.")
-            print(f"2. Duplicados: Detectados ~{stats_dupe['needs_action']} {stats_dupe['description']}.")
-            print(f"3. Idiomas:    Detectados ~{stats_lang['needs_action']} {stats_lang['description']}.")
-            print(f"4. Optimizar:  Detectados ~{stats_opt['needs_action']} {stats_opt['description']}.")
+            print(f"1. Nombres:    Detectados {stats_rename['needs_action']} {stats_rename['description']}.")
+            print(f"2. Duplicados: Detectados {stats_dupe['needs_action']} {stats_dupe['description']}.")
+            print(f"3. Idiomas:    Detectados {stats_lang['needs_action']} {stats_lang['description']}.")
+            print(f"4. Optimizar:  Detectados {stats_opt['needs_action']} {stats_opt['description']}.")
             print("\n" + "-"*60)
             return self._diag_cache
 
         clear_screen()
         print_banner("ANÁLISIS DE BIBLIOTECA")
-        print(f"Analizando: {self.folder_path}\n")
+        rec_tag = " [Subcarpetas: SÍ]" if self.recursive else " [Solo raíz]"
+        print(f"Analizando: {self.folder_path}{rec_tag}\n")
 
-        print("1. Analizando nombres de archivos...", end='\r')
-        stats_rename = self.renamer.analyze(self.folder_path, limit=200)
-        print(f"1. Nombres:    Detectados ~{stats_rename['needs_action']} {stats_rename['description']}.")
+        print("Analizando biblioteca (en paralelo)...", end='\r')
+        with ThreadPoolExecutor(max_workers=4) as _ex:
+            _f1 = _ex.submit(self.renamer.analyze, self.folder_path, None, self.recursive)
+            _f2 = _ex.submit(self.dupe_finder.analyze, self.folder_path, None, self.recursive)
+            _f3 = _ex.submit(self.cleaner.analyze, self.folder_path, None, self.recursive)
+            _f4 = _ex.submit(self.optimizer.analyze, self.folder_path, 2.0, self.recursive)
+            stats_rename = _f1.result()
+            stats_dupe   = _f2.result()
+            stats_lang   = _f3.result()
+            stats_opt    = _f4.result()
 
-        print("2. Buscando duplicados...", end='\r')
-        stats_dupe = self.dupe_finder.analyze(self.folder_path, limit=200)
-        print(f"2. Duplicados: Detectados ~{stats_dupe['needs_action']} {stats_dupe['description']}.")
-
-        print("3. Escaneando idiomas...", end='\r')
-        stats_lang = self.cleaner.analyze(self.folder_path, limit=500)
-        print(f"3. Idiomas:    Detectados ~{stats_lang['needs_action']} {stats_lang['description']}.")
-
-        print("4. Comprobando optimización...", end='\r')
-        stats_opt = self.optimizer.analyze(self.folder_path, limit=20)
-        print(f"4. Optimizar:  Detectados ~{stats_opt['needs_action']} {stats_opt['description']}.")
+        print(f"1. Nombres:    Detectados {stats_rename['needs_action']} {stats_rename['description']}.")
+        print(f"2. Duplicados: Detectados {stats_dupe['needs_action']} {stats_dupe['description']}.")
+        print(f"3. Idiomas:    Detectados {stats_lang['needs_action']} {stats_lang['description']}.")
+        print(f"4. Optimizar:  Detectados {stats_opt['needs_action']} {stats_opt['description']}.")
 
         print("\n" + "-"*60)
 
@@ -82,14 +90,14 @@ class EPUBMasterApp:
         self._diag_cache_time = now
         return self._diag_cache
 
-    def _show_dry_run_status(self):
-        estado = " [MODO SIMULACIÓN ACTIVO]" if self.dry_run else ""
-        return estado
+    def _show_dry_run_status(self) -> str:
+        return " [MODO SIMULACIÓN ACTIVO]" if self.dry_run else ""
 
-    def show_menu(self):
+    def show_menu(self) -> None:
         while True:
             self.run_diagnostics()
             dry_status = self._show_dry_run_status()
+            rec_status = "ACTIVADO (busca en subcarpetas)" if self.recursive else "DESACTIVADO (solo carpeta actual)"
             print(f"\nACCIONES DISPONIBLES{dry_status}:")
             print(" [1] Renombrar Archivos (Formato: Apellido, Nombre - Titulo / VV.AA.)")
             print(" [2] Gestionar Duplicados")
@@ -99,26 +107,28 @@ class EPUBMasterApp:
             
             dry_label = "Desactivar" if self.dry_run else "Activar"
             print(f" [6] {dry_label} Modo Simulación (Dry-Run)")
-            print(" [7] Cambiar Carpeta")
+            print(" [7] Restaurar copias originales (Deshacer renombrado)")
+            print(f" [8] Alternar escaneo recursivo (Actual: {rec_status})")
+            print(" [9] Cambiar Carpeta")
             print(" [0] Salir")
 
             choice = input("\nSelecciona una opción: ").strip()
 
             try:
                 if choice == '1':
-                    self.renamer.run(self.folder_path, dry_run=self.dry_run)
+                    self.renamer.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
                     self._invalidate_cache()
                 elif choice == '2':
-                    self.dupe_finder.run(self.folder_path)
+                    self.dupe_finder.run(self.folder_path, recursive=self.recursive)
                     self._invalidate_cache()
                 elif choice == '3':
-                    self.cleaner.run(self.folder_path, dry_run=self.dry_run)
+                    self.cleaner.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
                     self._invalidate_cache()
                 elif choice == '4':
-                    self.optimizer.run(self.folder_path, dry_run=self.dry_run)
+                    self.optimizer.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
                     self._invalidate_cache()
                 elif choice == '5':
-                    self.stats.run(self.folder_path)
+                    self.stats.run(self.folder_path, recursive=self.recursive)
                 elif choice == '6':
                     self.dry_run = not self.dry_run
                     estado = "ACTIVADO" if self.dry_run else "DESACTIVADO"
@@ -126,9 +136,20 @@ class EPUBMasterApp:
                     if self.dry_run:
                         print("Las operaciones mostrarán lo que harían SIN modificar ningún archivo.")
                 elif choice == '7':
+                    self.renamer.restore_originals(self.folder_path, dry_run=self.dry_run)
+                    self._invalidate_cache()
+                elif choice == '8':
+                    self.recursive = not self.recursive
+                    self.config['recursive_scan'] = self.recursive
+                    save_config(self.config)
+                    estado = "ACTIVADO (incluye subcarpetas)" if self.recursive else "DESACTIVADO (solo raíz)"
+                    print(f"\nEscaneo recursivo {estado}.")
+                    self._invalidate_cache()
+                elif choice == '9':
                     self.select_folder()
                 elif choice == '0':
                     print("¡Hasta luego!")
+                    metadata_cache.save()
                     logger.close()
                     sys.exit(0)
                 else:
@@ -138,10 +159,35 @@ class EPUBMasterApp:
                 logger.log(f"Error inesperado en la opción {choice}: {e}")
                 print(f"\n[Error inesperado] {e}")
 
-            if choice in ['1', '2', '3', '4', '5', '6']:
+            if choice in ['1', '2', '3', '4', '5', '6', '7', '8']:
                 input("\nPresiona ENTER para volver al menú...")
 
-    def start(self):
+    def run_cli_action(self, action: str) -> None:
+        """Ejecuta una acción directamente sin menú (modo CLI/headless)."""
+        logger.set_folder(self.folder_path)
+        print(f"Modo CLI - Carpeta: {self.folder_path} | Acción: {action} | Dry-Run: {self.dry_run} | Recursivo: {self.recursive}")
+        
+        act = action.lower()
+        if act in ('rename', 'renombrar', '1'):
+            self.renamer.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
+        elif act in ('dupes', 'duplicados', '2'):
+            self.dupe_finder.run(self.folder_path, recursive=self.recursive)
+        elif act in ('clean-lang', 'idiomas', '3'):
+            self.cleaner.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
+        elif act in ('optimize', 'optimizar', '4'):
+            self.optimizer.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
+        elif act in ('stats', 'estadisticas', '5'):
+            self.stats.run(self.folder_path, recursive=self.recursive)
+        elif act in ('restore', 'deshacer', '7'):
+            self.renamer.restore_originals(self.folder_path, dry_run=self.dry_run)
+        else:
+            print(f"Error: Acción CLI '{action}' no reconocida. Opciones: rename, dupes, clean-lang, optimize, stats, restore.")
+            sys.exit(1)
+
+        metadata_cache.save()
+        logger.close()
+
+    def start(self) -> None:
         try:
             clear_screen()
             print("-" * 63)
@@ -152,14 +198,41 @@ class EPUBMasterApp:
             print("Si el programa te ha sido útil invítame a un café en paypal.me/ossoney.")
             print("-" * 63 + "\n")
 
-            self.select_folder()
+            if not self.folder_path:
+                self.select_folder()
+            else:
+                logger.set_folder(self.folder_path)
+
             self.show_menu()
         except KeyboardInterrupt:
             print("\n\nSalida forzada por el usuario.")
+            metadata_cache.save()
             logger.close()
             sys.exit(0)
 
+def main() -> None:
+    parser = argparse.ArgumentParser(description="EPUB Master Suite - Gestión masiva de bibliotecas EPUB")
+    parser.add_argument("--folder", "-f", type=str, help="Ruta de la carpeta con los libros EPUB")
+    parser.add_argument("--action", "-a", type=str, choices=['rename', 'dupes', 'clean-lang', 'optimize', 'stats', 'restore'],
+                        help="Acción automática a ejecutar en modo CLI (sin menú interactivo)")
+    parser.add_argument("--dry-run", "-d", action="store_true", help="Activa el modo simulación (no modifica archivos)")
+    parser.add_argument("--recursive", "-r", action="store_true", help="Escanea también subdirectorios")
+
+    args = parser.parse_args()
+
+    app = EPUBMasterApp(
+        folder_path=args.folder,
+        dry_run=args.dry_run,
+        recursive=args.recursive if args.recursive else None
+    )
+
+    if args.action:
+        if not args.folder:
+            print("Error: Para ejecutar en modo CLI con --action debes especificar --folder <ruta>.")
+            sys.exit(1)
+        app.run_cli_action(args.action)
+    else:
+        app.start()
 
 if __name__ == "__main__":
-    app = EPUBMasterApp()
-    app.start()
+    main()

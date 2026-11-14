@@ -3,7 +3,12 @@ import re
 import shutil
 from pathlib import Path
 from collections import defaultdict
-from .utils import logger, ask_yes_no, COMMON_TEXTS
+from typing import Optional, Tuple, Dict, Any, List, Set, Union
+
+from .utils import (
+    logger, ask_yes_no, COMMON_TEXTS, EXCLUDED_DIRS,
+    load_config, find_epub_files, print_progress
+)
 
 # =========================================================
 # CONFIGURACIÓN
@@ -11,164 +16,256 @@ from .utils import logger, ask_yes_no, COMMON_TEXTS
 
 CARPETA_BORRADOS = "_BORRADOS_IDIOMA"
 
+LANG_NAMES: Dict[str, str] = {
+    'EN': 'Inglés', 'ENG': 'Inglés',
+    'FR': 'Francés', 'FRA': 'Francés',
+    'IT': 'Italiano', 'ITA': 'Italiano',
+    'PT': 'Portugués', 'POR': 'Portugués',
+    'DE': 'Alemán', 'GER': 'Alemán', 'DEU': 'Alemán',
+    'RU': 'Ruso', 'RUS': 'Ruso',
+    'GL': 'Gallego', 'GLG': 'Gallego',
+    'EU': 'Euskera', 'EUS': 'Euskera',
+    'CA': 'Catalán', 'CAT': 'Catalán',
+    'ZH': 'Chino', 'CHI': 'Chino',
+    'JA': 'Japonés', 'JPN': 'Japonés',
+    'KO': 'Coreano', 'KOR': 'Coreano',
+    'PL': 'Polaco', 'POL': 'Polaco',
+    'NL': 'Holandés', 'NLD': 'Holandés',
+    'SV': 'Sueco', 'SWE': 'Sueco',
+    'DA': 'Danés', 'DAN': 'Danés',
+    'FI': 'Finés', 'FIN': 'Finés',
+    'TR': 'Turco', 'TUR': 'Turco',
+    'AR': 'Árabe', 'ARA': 'Árabe',
+    'HE': 'Hebreo', 'HEB': 'Hebreo',
+    'EL': 'Griego', 'ELL': 'Griego'
+}
+
 # =========================================================
 # CLASE LANG CLEANER
 # =========================================================
 
 class LangCleanerModule:
     def __init__(self):
-        # Expresión regular que captura texto de 2-3 letras entre [] o ()
         self.lang_pattern = re.compile(r'[\[\(]([a-zA-Z]{2,3})[\]\)]')
-        
-        # Lista blanca de códigos de idioma comunes (ISO 639-1 y 639-2)
-        # Se excluyen palabras que coinciden con español común (como NO, SIN, SE) 
-        # a menos que sea muy probable que sean idiomas.
-        self.valid_langs = {
-            'EN', 'ENG', 'FR', 'FRA', 'IT', 'ITA', 'PT', 'POR', 'DE', 'GER', 'DEU',
-            'RU', 'RUS', 'GL', 'GLG', 'EU', 'EUS', 'CA', 'CAT', 'ZH', 'CHI', 'JA', 'JPN',
-            'KO', 'KOR', 'PL', 'POL', 'NL', 'NLD', 'SV', 'SWE', 'DA', 'DAN', 'FI', 'FIN', 
-            'TR', 'TUR', 'AR', 'ARA', 'HE', 'HEB', 'EL', 'ELL'
-        }
-        # Nota: 'NO' (Noruego) se omite por ser demasiado común como palabra en español
+        self.valid_langs = set(LANG_NAMES.keys())
 
-    def _is_valid_tag(self, tag_content):
-        """Verifica si el contenido de la etiqueta parece un idioma válido."""
+    def _is_valid_tag(self, tag_content: str) -> bool:
         content = tag_content.upper()
-        
-        # Excluir números romanos comunes (II, III, IV, VI, IX, etc.)
         if re.match(r'^(II|III|IV|VI|VII|VIII|IX|X|XI|XII)$', content):
             return False
-            
         return content in self.valid_langs
 
-    def _find_tagged_files(self, folder_path):
+    def _find_tagged_files(self, folder_path: Union[str, Path], recursive: bool = True) -> Tuple[int, Dict[str, Dict[str, Any]]]:
+        """
+        Encuentra archivos con etiquetas de idioma y los agrupa por código canónico.
+        Retorna: (total_escaneados, dict_por_codigo_idioma)
+        """
         folder = Path(folder_path)
-        results = defaultdict(list)
-        total_scanned = 0
-        
-        for root, dirs, files in os.walk(folder):
-            dirs[:] = [d for d in dirs if d not in
-                       ('DONE', 'DOUBT', '_BORRADOS_IDIOMA', 'POSIBLES_DUPLICADOS', '_PORTADAS')]
-            for filename in files:
-                if filename.lower().endswith('.epub'):
-                    total_scanned += 1
-                    matches = self.lang_pattern.finditer(filename)
-                    for match in matches:
-                        tag_full = match.group(0)
-                        tag_content = match.group(1)
-                        
-                        if self._is_valid_tag(tag_content):
-                            full_path = Path(root) / filename
-                            results[tag_full.upper()].append(full_path)
-        return total_scanned, results
+        epubs = find_epub_files(folder, recursive=recursive)
+        total_scanned = len(epubs)
 
-    def analyze(self, folder_path, limit=None):
-        """
-        Analiza la biblioteca en busca de idiomas no deseados.
-        """
-        folder = Path(folder_path)
+        # code -> {'name': str, 'files': set(Path), 'variants': defaultdict(int)}
+        lang_groups: Dict[str, Dict[str, Any]] = {}
+
+        for f in epubs:
+            matches = list(self.lang_pattern.finditer(f.name))
+            for match in matches:
+                tag_full = match.group(0).upper()
+                code = match.group(1).upper()
+
+                if self._is_valid_tag(code):
+                    if code not in lang_groups:
+                        lang_groups[code] = {
+                            'code': code,
+                            'name': LANG_NAMES.get(code, code),
+                            'files': [],
+                            'file_paths': set(),
+                            'variants': defaultdict(int)
+                        }
+                    # Evitar duplicar el mismo archivo en el mismo grupo de idioma
+                    if f not in lang_groups[code]['file_paths']:
+                        lang_groups[code]['files'].append(f)
+                        lang_groups[code]['file_paths'].add(f)
+                    lang_groups[code]['variants'][tag_full] += 1
+
+        return total_scanned, lang_groups
+
+    def analyze(self, folder_path: Union[str, Path], limit: Optional[int] = None, recursive: Optional[bool] = None) -> Dict[str, Any]:
+        cfg = load_config()
+        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
+        epubs = find_epub_files(folder_path, recursive=is_rec)
+        total = len(epubs)
+
         found_count = 0
-        scanned = 0
-        
-        for root, dirs, files in os.walk(folder):
-            # Excluir carpetas de trabajo del propio programa
-            dirs[:] = [d for d in dirs if d not in
-                       ('DONE', 'DOUBT', '_BORRADOS_IDIOMA', 'POSIBLES_DUPLICADOS', '_PORTADAS')]
-            for filename in files:
-                if filename.lower().endswith('.epub'):
-                    scanned += 1
-                    matches = self.lang_pattern.finditer(filename)
-                    if any(self._is_valid_tag(m.group(1)) for m in matches):
-                        found_count += 1
-            if limit and scanned >= limit:
-                break
-                
-        # Extrapolate if limited
-        if limit and scanned >= limit and scanned > 0:
-            estimated = found_count  # Mostrar valor real revisado, no inflado
-            description = f"archivos en otros idiomas (revisados {scanned})"
+        items_to_check = epubs if limit is None else epubs[:limit]
+        for f in items_to_check:
+            matches = self.lang_pattern.finditer(f.name)
+            if any(self._is_valid_tag(m.group(1)) for m in matches):
+                found_count += 1
+
+        if limit and limit < total:
+            ratio = found_count / limit if limit > 0 else 0
+            estimated = int(total * ratio)
+            desc = f"archivos en otros idiomas (muestra de {limit})"
         else:
             estimated = found_count
-            description = "archivos en otros idiomas"
+            desc = "archivos en otros idiomas"
 
         return {
-            "total_files": scanned,
+            "total_files": total,
             "needs_action": estimated,
-            "description": description
+            "description": desc
         }
 
-    def run(self, folder_path, dry_run=False):
+    def _parse_user_selection(self, raw_input: str, letter_map: Dict[str, str], lang_groups: Dict[str, Dict[str, Any]]) -> List[str]:
+        """
+        Interpreta la selección del usuario admitiendo letras simples, compuestas (ej: 'ab', 'a, b'),
+        números (ej: '1, 2'), código del idioma (ej: 'EN') o 'T'/'ALL' para todos.
+        Retorna lista de códigos de idioma seleccionados sin duplicados.
+        """
+        txt = raw_input.strip().upper()
+        if not txt:
+            return []
+
+        all_codes = list(lang_groups.keys())
+        if txt in ('T', 'ALL', 'TODOS', 'TODO'):
+            return all_codes
+
+        selected_codes: List[str] = []
+
+        # Separar por comas o espacios
+        tokens = [t.strip() for t in re.split(r'[,;\s]+', txt) if t.strip()]
+
+        for tok in tokens:
+            # 1. ¿Es una letra asignada directa (ej: 'A', 'B')?
+            if tok in letter_map:
+                code = letter_map[tok]
+                if code not in selected_codes:
+                    selected_codes.append(code)
+                continue
+
+            # 2. ¿Es un número de opción (ej: '1', '2')?
+            if tok.isdigit():
+                idx = int(tok) - 1
+                letters = sorted(letter_map.keys())
+                if 0 <= idx < len(letters):
+                    code = letter_map[letters[idx]]
+                    if code not in selected_codes:
+                        selected_codes.append(code)
+                continue
+
+            # 3. ¿Es una combinación de letras juntas (ej: 'AB', 'ACD')?
+            if len(tok) > 1 and all(ch in letter_map for ch in tok):
+                for ch in tok:
+                    code = letter_map[ch]
+                    if code not in selected_codes:
+                        selected_codes.append(code)
+                continue
+
+            # 4. ¿Es un código de idioma directo (ej: 'EN', 'CA', '[EN]', '(EN)')?
+            clean_code = re.sub(r'[\[\]\(\)]', '', tok)
+            if clean_code in lang_groups:
+                if clean_code not in selected_codes:
+                    selected_codes.append(clean_code)
+                continue
+
+        return selected_codes
+
+    def run(self, folder_path: Union[str, Path], dry_run: bool = False, recursive: Optional[bool] = None) -> None:
+        cfg = load_config()
+        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
         folder = Path(folder_path)
         
         if dry_run:
             print("\n[SIMULACIÓN] Modo Dry-Run activo. No se moverá ningún archivo.\n")
 
         print(f"Escaneando carpeta: {folder} ...")
-        total, results = self._find_tagged_files(folder)
+        total, lang_groups = self._find_tagged_files(folder, recursive=is_rec)
 
-        if not results:
+        if not lang_groups:
             print("No se encontraron archivos con etiquetas de idioma extranjeras.")
             return
 
-        print(f"--- ETIQUETAS ENCONTRADAS ({total} escaneados) ---")
-        for tag, files in sorted(results.items()):
-            print(f"  {tag} -> {len(files)} archivos")
-        
-        # Carpeta de seguridad donde se mueven (no se borran)
         borrados_path = folder / CARPETA_BORRADOS
 
-        while True:
-            raw_input = input("\nIntroduce la(s) etiqueta(s) a mover (ej: [EN], (GL) o EN, FR) o ENTER para cancelar: ").strip().upper()
+        while lang_groups:
+            # Ordenar grupos por cantidad de archivos descendente o alfabético
+            sorted_codes = sorted(lang_groups.keys(), key=lambda c: len(lang_groups[c]['files']), reverse=True)
+
+            # Generar mapeo de letras A, B, C...
+            letter_map: Dict[str, str] = {}
+            print(f"\n{'='*60}")
+            print(f"IDIOMAS DETECTADOS ({total} libros escaneados):")
+            print(f"{'='*60}")
+
+            for idx, code in enumerate(sorted_codes):
+                letter = chr(65 + idx) if idx < 26 else str(idx + 1)
+                letter_map[letter] = code
+                g = lang_groups[code]
+                var_str = ", ".join(f"{tag}: {cnt}" for tag, cnt in sorted(g['variants'].items()))
+                print(f"  [{letter}] {code} ({g['name']}) -> {len(g['files'])} archivo(s)  [{var_str}]")
+
+            print(f"{'-'*60}")
+            print("¿Qué idiomas deseas MOVER a '_BORRADOS_IDIOMA/'?")
+            print(" • Letra(s) de opción: escribe una o varias (ej: a, b  o  ab  o  1, 2)")
+            print(" • Código de idioma:   puedes escribir directamente EN, CA, etc.")
+            print(" • [T] = Mover TODOS los idiomas detectados de una vez")
+            print(" • [ENTER] = Cancelar y volver al menú")
+            print(f"{'-'*60}")
+
+            raw_input = input("Selección: ").strip()
             if not raw_input:
+                print("Operación finalizada por el usuario.")
                 break
-            
-            # Procesar múltiples etiquetas separadas por comas
-            target_tags = [t.strip() for t in raw_input.split(',')]
-            
-            for tag_input in target_tags:
-                if not tag_input: continue
 
-                # Auto-add brackets if missing (ej, si escribe EN o GAL)
-                if len(tag_input) in [2, 3] and tag_input.isalpha():
-                    tag_input = f"[{tag_input}]"
-                
-                if tag_input in results:
-                    files_to_move = results[tag_input]
-                    
-                    if dry_run:
-                        print(f"\n[SIMULACIÓN] Se moverían {len(files_to_move)} archivos con etiqueta {tag_input}")
-                        del results[tag_input]
-                    else:
-                        print(f"\nVas a mover {len(files_to_move)} archivos con etiqueta {tag_input}")
-                        if ask_yes_no(f"¿Confirmar movimiento de {tag_input}?"):
-                            borrados_path.mkdir(exist_ok=True)
-                            count = 0
-                            for f in files_to_move:
-                                try:
-                                    dest = borrados_path / f.name
-                                    shutil.move(str(f), str(dest))
-                                    count += 1
-                                    logger.log(f"Moved [{tag_input}]: {f.name} -> {CARPETA_BORRADOS}/")
-                                except Exception as e:
-                                    logger.log(f"Error moving {f.name}: {e}")
-                                    print(f"  [Error] {f.name}: {e}")
-                            print(f"Movidos {count} archivos de {tag_input} a '{CARPETA_BORRADOS}/'.")
-                            del results[tag_input]
-                        else:
-                            print(f"Operación cancelada para {tag_input}.")
-                else:
-                    print(f"Etiqueta {tag_input} no encontrada.")
+            selected_codes = self._parse_user_selection(raw_input, letter_map, lang_groups)
 
-            # Mostrar totalizador de lo que queda
-            if results:
-                print("\n--- ETIQUETAS RESTANTES ---")
-                for tag, files in sorted(results.items()):
-                    print(f"  {tag} -> {len(files)} archivos")
+            if not selected_codes:
+                print(f"Opción '{raw_input}' no reconocida. Introduce las letras de la lista (ej: A o A, B).")
+                continue
+
+            # Recolectar archivos a mover
+            to_move_files: List[Tuple[Path, str]] = []
+            print(f"\nResumen de idiomas seleccionados:")
+            for code in selected_codes:
+                g = lang_groups[code]
+                print(f"  • [{code}] {g['name']}: {len(g['files'])} archivo(s)")
+                for f in g['files']:
+                    to_move_files.append((f, code))
+
+            total_to_move = len(to_move_files)
+
+            if dry_run:
+                print(f"\n[SIMULACIÓN] Se moverían {total_to_move} archivos a '{CARPETA_BORRADOS}/'.")
+                for code in selected_codes:
+                    del lang_groups[code]
             else:
-                print("\nNo quedan más etiquetas detectadas.")
-                break
+                if ask_yes_no(f"\n¿Confirmar movimiento de estos {total_to_move} archivos?"):
+                    borrados_path.mkdir(exist_ok=True)
+                    count_moved = 0
+                    count_err = 0
+
+                    for idx, (f, code) in enumerate(to_move_files, 1):
+                        try:
+                            dest = borrados_path / f.name
+                            shutil.move(str(f), str(dest))
+                            count_moved += 1
+                            logger.log(f"Moved [{code}]: {f.name} -> {CARPETA_BORRADOS}/")
+                        except Exception as e:
+                            count_err += 1
+                            logger.log(f"Error moving {f.name}: {e}")
+                            print(f"\n  [Error] {f.name}: {e}")
+
+                        if idx % 10 == 0 or idx == total_to_move:
+                            print_progress(idx, total_to_move, prefix="Moviendo:", suffix=f"{count_moved} ok")
+
+                    print(f"\n✓ Movidos {count_moved} archivos a '{CARPETA_BORRADOS}/' (Errores: {count_err}).")
+                    for code in selected_codes:
+                        del lang_groups[code]
+                else:
+                    print("Operación cancelada para esta selección.")
 
         if not dry_run and borrados_path.exists():
-            total_moved = len(list(borrados_path.glob("*.epub")))
-            print(f"\n[INFO] La carpeta '{CARPETA_BORRADOS}/' contiene {total_moved} archivo(s).")
+            total_in_folder = len(list(borrados_path.glob("*.epub")))
+            print(f"\n[INFO] La carpeta '{CARPETA_BORRADOS}/' contiene {total_in_folder} archivo(s).")
             print(f"[INFO] Revísalos y bórralos manualmente cuando estés seguro.")

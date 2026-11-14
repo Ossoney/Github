@@ -700,8 +700,8 @@ class CBZtoEPUBApp:
         m = self.metrics
         orig_mb = m['total_original_size'] / (1024 * 1024)
         epub_mb = m['total_size'] / (1024 * 1024)
-        saved_mb = orig_mb - epub_mb
-        saved_pct = (saved_mb / orig_mb * 100) if orig_mb > 0 else 0
+        diff_mb = epub_mb - orig_mb
+        diff_pct = (diff_mb / orig_mb * 100) if orig_mb > 0 else 0
 
         print("\n" + "=" * 68)
         title = T['SUMMARY_TITLE']
@@ -713,7 +713,7 @@ class CBZtoEPUBApp:
               f"{T['SUMMARY_COL_SAVED']:>18}")
         print("  " + "-" * 64)
         print(f"  {T['SUMMARY_ROW_CBZ']:<14} {m['cbz']:>4}   "
-              f"{orig_mb:>8.1f} MB  {epub_mb:>8.1f} MB  {saved_mb:>+8.1f} MB ({saved_pct:>5.1f}%)")
+              f"{orig_mb:>8.1f} MB  {epub_mb:>8.1f} MB  {diff_mb:>+8.1f} MB ({diff_pct:>+5.1f}%)")
         if m['skipped'] + m['errors'] > 0:
             print(f"  {T['SUMMARY_ROW_SKIP']:<14} {m['skipped'] + m['errors']:>4}")
         if m['moved'] > 0:

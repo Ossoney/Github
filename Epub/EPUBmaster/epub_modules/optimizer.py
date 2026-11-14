@@ -2,19 +2,29 @@ import os
 import zipfile
 import re
 import posixpath
+import warnings
 import xml.etree.ElementTree as ET
 from io import BytesIO
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from typing import Optional, Tuple, Dict, Any, List, Set, Union
 from PIL import Image, UnidentifiedImageError
-from .utils import logger, ask_yes_no
+
+# Silenciar advertencias internas de Pillow (ej. UserWarning de paletas con transparencia)
+warnings.filterwarnings("ignore", category=UserWarning, module="PIL")
+
+from .utils import (
+    logger, ask_yes_no, find_epub_files, print_progress,
+    load_config, safe_replace
+)
 
 # =========================================================
-# CONFIGURACIÓN
+# CONFIGURACIÓN (con valores por defecto leídos de config.json)
 # =========================================================
 
-QUALITY_COMPRESSION = 75
-MAX_IMAGE_WIDTH = 1000
+_CFG = load_config()
+QUALITY_COMPRESSION = int(_CFG.get("quality_compression", 75))
+MAX_IMAGE_WIDTH = int(_CFG.get("max_image_width", 1000))
 IMAGE_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff')
 TEXT_EXTENSIONS = ('.xhtml', '.html', '.htm', '.css')
 
@@ -22,12 +32,17 @@ TEXT_EXTENSIONS = ('.xhtml', '.html', '.htm', '.css')
 # FUNCIONES DE PROCESAMIENTO (A NIVEL DE MÓDULO PARA MULTIPROCESSING)
 # =========================================================
 
-def _optimize_image_data(image_data):
+def _optimize_image_data(image_data: bytes) -> Tuple[bytes, int]:
     original_size = len(image_data)
     try:
         img_input = BytesIO(image_data)
         img = Image.open(img_input)
         
+        # Si es imagen en modo Paleta ('P') con transparencia en bytes,
+        # convertirla a 'RGBA' evita el UserWarning de Pillow y conserva el canal alfa.
+        if img.mode == 'P' and 'transparency' in img.info:
+            img = img.convert('RGBA')
+
         width, height = img.size
         if width > MAX_IMAGE_WIDTH:
             scale = MAX_IMAGE_WIDTH / width
@@ -43,7 +58,8 @@ def _optimize_image_data(image_data):
             else:
                 img.save(output, format='PNG', optimize=True)
         else:
-            img.save(output, format=fmt or 'JPEG', quality=QUALITY_COMPRESSION, optimize=True)
+            save_fmt = fmt if fmt else ('PNG' if img.mode in ('RGBA', 'P') else 'JPEG')
+            img.save(output, format=save_fmt, quality=QUALITY_COMPRESSION, optimize=True)
         
         new_data = output.getvalue()
         if len(new_data) < original_size:
@@ -52,7 +68,7 @@ def _optimize_image_data(image_data):
     except (UnidentifiedImageError, Exception):
         return image_data, original_size
 
-def _minify_text_data(text_data):
+def _minify_text_data(text_data: bytes) -> Tuple[bytes, int]:
     try:
         text = text_data.decode('utf-8')
         text = re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL)
@@ -65,34 +81,33 @@ def _minify_text_data(text_data):
         pass
     return text_data, len(text_data)
 
-def _is_solid_color_image(image_data):
+def _is_solid_color_image(image_data: bytes) -> bool:
     """
     Detecta si una imagen es lisa completamente blanca, negra o transparente.
     Retorna True si es sólida/vacía, False en caso contrario.
     """
     try:
         im = Image.open(BytesIO(image_data))
+        if im.mode == 'P' and 'transparency' in im.info:
+            im = im.convert('RGBA')
         if im.mode == 'RGBA':
             extrema = im.getextrema()
             if extrema[3] == (0, 0):  # 100% transparente
                 return True
         im_rgb = im.convert('RGB')
         r, g, b = im_rgb.getextrema()
-        # Negro absoluto o casi negro por artefactos de compresión
         if r[1] <= 8 and g[1] <= 8 and b[1] <= 8:
             return True
-        # Blanco absoluto o casi blanco
         if r[0] >= 248 and g[0] >= 248 and b[0] >= 248:
             return True
         return False
     except Exception:
         return False
 
-def _detect_empty_or_solid_pages(zin, opf_rel):
+def _detect_empty_or_solid_pages(zin: zipfile.ZipFile, opf_rel: str) -> Set[str]:
     """
     Identifica archivos de página XHTML/HTML vacíos o con solo una imagen sólida (blanca/negra).
     Protege siempre las páginas de portada.
-    Retorna un set con los hrefs de manifiesto que deben ser eliminados.
     """
     try:
         opf_data = zin.read(opf_rel)
@@ -117,7 +132,7 @@ def _detect_empty_or_solid_pages(zin, opf_rel):
                 cover_ids.add(elem.attrib.get('content', ''))
 
     opf_dir = posixpath.dirname(opf_rel)
-    pages_to_remove = set()
+    pages_to_remove: Set[str] = set()
 
     for item_id, item_info in manifest_items.items():
         if item_info['media_type'] not in ('application/xhtml+xml', 'text/html'):
@@ -130,7 +145,6 @@ def _detect_empty_or_solid_pages(zin, opf_rel):
         if zip_path not in zin.namelist():
             continue
 
-        # Protección adicional: nombres de archivo que sugieran portada
         base_name = posixpath.basename(zip_path).lower()
         if 'cover' in base_name or 'portada' in base_name:
             continue
@@ -140,24 +154,20 @@ def _detect_empty_or_solid_pages(zin, opf_rel):
             body_match = re.search(r'<body[^>]*>(.*?)</body>', content, re.DOTALL | re.IGNORECASE)
             body_content = body_match.group(1) if body_match else content
 
-            # Extraer solo texto visible
             text_only = re.sub(r'<[^>]+>', ' ', body_content)
             text_only = re.sub(r'&(?:nbsp|#160|#xa0);', ' ', text_only, flags=re.IGNORECASE)
             text_only = re.sub(r'&\w+;', ' ', text_only).strip()
 
-            # Extraer imágenes referenciadas en el documento
             img_srcs = []
             for m in re.finditer(r'<img\b[^>]*\bsrc=[\'"]([^\'"]+)[\'"]', body_content, re.IGNORECASE):
                 img_srcs.append(m.group(1))
             for m in re.finditer(r'<image\b[^>]*\b(?:xlink:href|href)=[\'"]([^\'"]+)[\'"]', body_content, re.IGNORECASE):
                 img_srcs.append(m.group(1))
 
-            # Caso 1: Página completamente vacía (sin texto visible ni imágenes)
             if not text_only and not img_srcs:
                 pages_to_remove.add(raw_href)
                 continue
 
-            # Caso 2: Sin texto visible y con una única imagen que sea totalmente negra, blanca o vacía
             if not text_only and len(img_srcs) == 1:
                 img_rel = img_srcs[0]
                 page_dir = posixpath.dirname(zip_path)
@@ -172,13 +182,8 @@ def _detect_empty_or_solid_pages(zin, opf_rel):
 
     return pages_to_remove
 
-def _clean_empty_pages_references(zin, opf_rel, pages_to_remove):
-    """
-    Elimina las páginas identificadas del manifest y spine de OPF,
-    así como de las entradas navPoint de NCX si existe.
-    Retorna un diccionario {zip_filename: updated_bytes} con los archivos OPF y NCX actualizados.
-    """
-    updated_files = {}
+def _clean_empty_pages_references(zin: zipfile.ZipFile, opf_rel: str, pages_to_remove: Set[str]) -> Dict[str, bytes]:
+    updated_files: Dict[str, bytes] = {}
     opf_dir = posixpath.dirname(opf_rel)
 
     # 1. Actualizar OPF
@@ -186,7 +191,6 @@ def _clean_empty_pages_references(zin, opf_rel, pages_to_remove):
         opf_text = zin.read(opf_rel).decode('utf-8', errors='replace')
         root = ET.fromstring(opf_text.encode('utf-8'))
 
-        # Mapear href -> item_id
         href_to_id = {}
         for elem in root.iter():
             if elem.tag.endswith('item') and not elem.tag.endswith('itemref'):
@@ -200,7 +204,6 @@ def _clean_empty_pages_references(zin, opf_rel, pages_to_remove):
             if href in href_to_id:
                 removed_ids.add(href_to_id[href])
 
-        # Limpiar manifest y spine en el texto OPF
         for item_id in removed_ids:
             pattern_item = re.compile(
                 rf'\s*<[^:>]*:?item\b[^>]*\bid=[\x22\x27]{re.escape(item_id)}[\x22\x27][^>]*>(?:</[^:>]*:?item>)?',
@@ -231,7 +234,6 @@ def _clean_empty_pages_references(zin, opf_rel, pages_to_remove):
             ncx_root = ET.fromstring(ncx_data)
             ncx_dir = posixpath.dirname(ncx_name)
 
-            # Normalizar los hrefs a remover respecto al directorio del NCX
             target_srcs = set()
             for href in pages_to_remove:
                 abs_page = posixpath.normpath(posixpath.join(opf_dir, href)) if opf_dir else href
@@ -263,11 +265,10 @@ def _clean_empty_pages_references(zin, opf_rel, pages_to_remove):
 
     return updated_files
 
-def _optimize_single_epub(epub_path_str):
+def _optimize_single_epub(epub_path_str: str) -> Tuple[str, str, int, int, float, int, Optional[str]]:
     """
     Optimiza un archivo EPUB de forma aislada.
-    Retorna tupla: (status, filename, original_size, saved_bytes, pct, pages_removed_count, err_msg)
-    status: 'ok', 'skip', 'err'
+    Retorna: (status, filename, original_size, saved_bytes, pct, pages_removed_count, err_msg)
     """
     epub_path = Path(epub_path_str)
     new_epub_path = epub_path.with_suffix(".opt")
@@ -276,7 +277,6 @@ def _optimize_single_epub(epub_path_str):
         original_size = epub_path.stat().st_size
         
         with zipfile.ZipFile(epub_path, 'r') as zin:
-            # 1. Localizar OPF
             opf_rel = None
             try:
                 container_data = zin.read('META-INF/container.xml')
@@ -295,7 +295,6 @@ def _optimize_single_epub(epub_path_str):
                         opf_rel = name
                         break
 
-            # 2. Detectar páginas en blanco o páginas con imagen sólida
             pages_to_remove = set()
             blank_zip_paths = set()
             updated_meta_files = {}
@@ -309,21 +308,15 @@ def _optimize_single_epub(epub_path_str):
                         blank_zip_paths.add(z_path)
                     updated_meta_files = _clean_empty_pages_references(zin, opf_rel, pages_to_remove)
 
-            # 3. Escribir nuevo zip optimizado
             with zipfile.ZipFile(new_epub_path, 'w', zipfile.ZIP_DEFLATED) as zout:
-                # mimetype siempre primero y sin comprimir (requerimiento EPUB spec)
                 if 'mimetype' in zin.namelist():
                     zout.writestr('mimetype', zin.read('mimetype'), compress_type=zipfile.ZIP_STORED)
                 
                 for item in zin.infolist():
                     if item.filename == 'mimetype':
                         continue
-                    
-                    # Omitir páginas en blanco detectadas
                     if item.filename in blank_zip_paths:
                         continue
-                    
-                    # Si el archivo es OPF o NCX modificado, escribir la versión actualizada
                     if item.filename in updated_meta_files:
                         zout.writestr(item.filename, updated_meta_files[item.filename])
                         continue
@@ -341,24 +334,34 @@ def _optimize_single_epub(epub_path_str):
         new_size = new_epub_path.stat().st_size
         removed_count = len(blank_zip_paths)
         if new_size < original_size or removed_count > 0:
-            new_epub_path.replace(epub_path)  # Reemplazo atómico
+            safe_replace(new_epub_path, epub_path)
             saved = max(0, original_size - new_size)
             pct = (saved / original_size) * 100 if original_size > 0 else 0
             return ('ok', epub_path.name, original_size, saved, pct, removed_count, None)
         else:
             if new_epub_path.exists():
-                new_epub_path.unlink()
+                try:
+                    os.chmod(new_epub_path, 0o666)
+                    new_epub_path.unlink()
+                except Exception:
+                    pass
             return ('skip', epub_path.name, original_size, 0, 0.0, 0, None)
             
     except zipfile.BadZipFile:
         if new_epub_path.exists():
-            try: new_epub_path.unlink()
-            except Exception: pass
+            try:
+                os.chmod(new_epub_path, 0o666)
+                new_epub_path.unlink()
+            except Exception:
+                pass
         return ('err', epub_path.name, 0, 0, 0.0, 0, "archivo ZIP corrupto")
     except Exception as e:
         if new_epub_path.exists():
-            try: new_epub_path.unlink()
-            except Exception: pass
+            try:
+                os.chmod(new_epub_path, 0o666)
+                new_epub_path.unlink()
+            except Exception:
+                pass
         return ('err', epub_path.name, 0, 0, 0.0, 0, str(e))
 
 # =========================================================
@@ -369,51 +372,35 @@ class OptimizerModule:
     def __init__(self):
         pass
 
-    def _optimize_image(self, image_data):
-        return _optimize_image_data(image_data)
-
-    def _minify_text(self, text_data):
-        return _minify_text_data(text_data)
-
-    def analyze(self, folder_path, limit=20):
+    def analyze(self, folder_path: Union[str, Path], threshold_mb: float = 2.0, recursive: Optional[bool] = None) -> Dict[str, Any]:
         """
-        Escanea algunos EPUBs para ver si hay imágenes grandes que se podrían optimizar.
-        Nota: Costoso (abre ZIPs). Usamos un límite bajo.
+        Analiza la biblioteca de forma instantánea comprobando el tamaño en disco de cada EPUB.
+        Los archivos mayores al umbral (por defecto 2 MB) contienen imágenes o recursos pesados optimizables.
         """
-        folder = Path(folder_path)
-        epubs = list(folder.glob("*.epub"))
+        cfg = load_config()
+        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
+        epubs = find_epub_files(folder_path, recursive=is_rec)
         total = len(epubs)
-        optimizable_candidates = 0
-        
-        checked = 0
+        threshold_bytes = int(threshold_mb * 1024 * 1024)
+
+        heavy_count = 0
         for f in epubs:
-            if checked >= limit: break
-            checked += 1
             try:
-                with zipfile.ZipFile(f, 'r') as z:
-                    for info in z.infolist():
-                        if (info.file_size > 500 * 1024 and
-                                os.path.splitext(info.filename)[1].lower() in IMAGE_EXTENSIONS):
-                            optimizable_candidates += 1
-                            break
-            except Exception:
+                if f.stat().st_size > threshold_bytes:
+                    heavy_count += 1
+            except OSError:
                 pass
-        
-        if checked > 0:
-            ratio = optimizable_candidates / checked
-            estimated = int(total * ratio)
-        else:
-            estimated = 0
 
         return {
             "total_files": total,
-            "needs_action": estimated,
-            "description": "archivos pesados/optimizables (estimado)"
+            "needs_action": heavy_count,
+            "description": f"archivos pesados (>{threshold_mb:.0f} MB) optimizables"
         }
 
-    def run(self, folder_path, dry_run=False):
-        folder = Path(folder_path)
-        epubs = list(folder.glob("*.epub"))
+    def run(self, folder_path: Union[str, Path], dry_run: bool = False, recursive: Optional[bool] = None) -> None:
+        cfg = load_config()
+        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
+        epubs = find_epub_files(folder_path, recursive=is_rec)
 
         if not epubs:
             print("No se encontraron archivos EPUB en la carpeta.")
@@ -432,7 +419,7 @@ class OptimizerModule:
                             and info.file_size > 100 * 1024
                         ]
                         if large_imgs:
-                            potential_kb = sum(i.file_size for i in large_imgs) / 1024
+                            potential_kb = sum(info.file_size for info in large_imgs) / 1024
                             total_potential += potential_kb
                             print(f"  [{i+1}/{len(epubs)}] {epub_path.name}: {len(large_imgs)} imagen(s) grande(s) (~{potential_kb:.0f} KB)")
                         else:
@@ -442,9 +429,19 @@ class OptimizerModule:
             print(f"\n[SIMULACIÓN] Ahorro potencial estimado: ~{total_potential/1024:.2f} MB")
             return
 
+        folder = Path(folder_path)
+        # Limpieza preventiva de archivos temporales .opt huérfanos
+        for orphan_opt in folder.glob("*.opt"):
+            try:
+                os.chmod(orphan_opt, 0o666)
+                orphan_opt.unlink()
+            except Exception:
+                pass
+
         workers = max(1, min(8, os.cpu_count() or 4))
-        logger.log(f"Iniciando optimización de {len(epubs)} archivos con {workers} procesos en paralelo...")
-        print(f"Optimizando {len(epubs)} archivos en paralelo ({workers} hilos de CPU)...")
+        rec_str = " (recursivo)" if is_rec else ""
+        logger.log(f"Iniciando optimización de {len(epubs)} archivos{rec_str} con {workers} procesos en paralelo...")
+        print(f"Optimizando {len(epubs)} archivos en paralelo ({workers} procesos de CPU)...")
         
         total_saved = 0
         count_ok = 0
@@ -455,47 +452,52 @@ class OptimizerModule:
         total_files = len(epubs)
         completed = 0
 
-        # Usar ProcessPoolExecutor para procesamiento intensivo de CPU (Pillow + compresión)
         try:
+            num_width = len(str(total_files))
             with ProcessPoolExecutor(max_workers=workers) as executor:
                 futures = {executor.submit(_optimize_single_epub, str(p)): p for p in epubs}
                 for future in as_completed(futures):
                     completed += 1
-                    status, filename, original_size, saved, pct, removed_count, err_msg = future.result()
+                    status, filename, original_size, saved, pct_saved, removed_count, err_msg = future.result()
                     
                     pages_info = f", {removed_count} pág. vacía(s) eliminada(s)" if removed_count > 0 else ""
+                    pct_total = (completed / total_files) * 100
+                    prog_prefix = f"[{completed:>{num_width}}/{total_files}] ({pct_total:5.1f}%)"
+
                     if status == 'ok':
                         count_ok += 1
                         total_saved += saved
-                        logger.log(f"Optimized {filename}: -{saved/1024:.1f} KB ({pct:.1f}%){pages_info}")
-                        print(f"[{completed}/{total_files}] ✓ {filename} (-{saved/1024:.1f} KB, -{pct:.1f}%{pages_info})")
+                        saved_total_mb = total_saved / 1024 / 1024
+                        print(f"{prog_prefix} ✓ {filename} (-{saved/1024:.1f} KB, -{pct_saved:.1f}%{pages_info}) | Total: -{saved_total_mb:.1f} MB")
                     elif status == 'skip':
                         count_skip += 1
-                        logger.log(f"Skipped {filename}: no compression gain")
-                        print(f"[{completed}/{total_files}] — {filename} (ya óptimo)")
+                        print(f"{prog_prefix} · {filename} (ya óptimo)")
                     else:
                         count_err += 1
                         errors_list.append(f"{filename}: {err_msg}")
-                        logger.log(f"Error optimizing {filename}: {err_msg}")
-                        print(f"[{completed}/{total_files}] ✗ {filename}: {err_msg}")
+                        print(f"{prog_prefix} ✗ {filename} (Error: {err_msg})")
         except Exception as e:
-            # Fallback seguro si ProcessPoolExecutor tuviera restricciones de entorno
             logger.log(f"Aviso multiprocessing: {e}. Procesando secuencialmente...")
+            num_width = len(str(total_files))
             for p in epubs:
                 completed += 1
-                status, filename, original_size, saved, pct, removed_count, err_msg = _optimize_single_epub(str(p))
+                status, filename, original_size, saved, pct_saved, removed_count, err_msg = _optimize_single_epub(str(p))
                 pages_info = f", {removed_count} pág. vacía(s) eliminada(s)" if removed_count > 0 else ""
+                pct_total = (completed / total_files) * 100
+                prog_prefix = f"[{completed:>{num_width}}/{total_files}] ({pct_total:5.1f}%)"
+
                 if status == 'ok':
                     count_ok += 1
                     total_saved += saved
-                    print(f"[{completed}/{total_files}] ✓ {filename} (-{saved/1024:.1f} KB, -{pct:.1f}%{pages_info})")
+                    saved_total_mb = total_saved / 1024 / 1024
+                    print(f"{prog_prefix} ✓ {filename} (-{saved/1024:.1f} KB, -{pct_saved:.1f}%{pages_info}) | Total: -{saved_total_mb:.1f} MB")
                 elif status == 'skip':
                     count_skip += 1
-                    print(f"[{completed}/{total_files}] — {filename} (ya óptimo)")
+                    print(f"{prog_prefix} · {filename} (ya óptimo)")
                 else:
                     count_err += 1
                     errors_list.append(f"{filename}: {err_msg}")
-                    print(f"[{completed}/{total_files}] ✗ {filename}: {err_msg}")
+                    print(f"{prog_prefix} ✗ {filename} (Error: {err_msg})")
         
         print(f"\n{'='*50}")
         print(f"Optimizados: {count_ok}  |  Sin cambios: {count_skip}  |  Errores: {count_err}")

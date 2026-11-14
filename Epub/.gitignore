@@ -164,3 +164,5 @@ temp_epub/
 node_modules/
 *.cbz_optimized.cbz
 scratch*.py
+.epub_metadata_cache.json
+

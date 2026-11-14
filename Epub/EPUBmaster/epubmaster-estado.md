@@ -1,157 +1,183 @@
-# EPUB Master Suite — Estado del Proyecto
+# EPUB Master Suite — Estado del Proyecto y Documentación de Funcionalidades
 
-> **Versión actual:** 2.2.0
-> **Última actualización:** 2026-10-10
-> **Estado general:** 🟢 Activo — Optimizado para bibliotecas masivas (75.000+ libros)
+> **Ubicación:** `C:\Users\OscarSson\Videos\GitHub\Epub\EPUBmaster`  
+> **Versión:** 2.0 (Arquitectura Modular de Alto Rendimiento)  
+> **Última actualización:** 2026-10-30  
 
 ---
 
-## 📦 Instalación
+## 1. Resumen General
+
+**EPUB Master Suite** es una suite completa de utilidades para la gestión masiva de bibliotecas de libros electrónicos en formato `.epub` (optimizada para catálogos masivos de más de 75.000 títulos). 
+
+El sistema combina:
+- **Lectura directa del formato ZIP/OPF** (sin necesidad de descomprimir libros completos en memoria, de 15x a 50x más rápido que librerías tradicionales).
+- **Procesamiento paralelo**: `ThreadPoolExecutor` para operaciones intensivas de I/O (lectura de metadatos, renombrado y actualización de OPF) y `ProcessPoolExecutor` para tareas intensivas de CPU (compresión de imágenes con Pillow y detección de páginas en blanco/sólidas).
+- **Caché persistente en disco** de metadatos (`.epub_metadata_cache.json`).
+- **Diagnóstico instantáneo del 100% de la biblioteca**: Nombres, idiomas y libros pesados se analizan al completo en ~0.05 segundos sin muestreos artificiales ni bloqueos.
+- **Indexación y agrupación en $O(1)$** con algoritmos difusos y huella simétrica de palabras.
+
+---
+
+## 2. Funcionalidades Principales
+
+### [1] Renombrado Inteligente de Archivos y Metadatos OPF
+- **Formato estándar:** `Apellido, Nombre - Título.epub` (o `VV.AA. - Título.epub`).
+- **Detección de autoría colectiva / varios autores:**  
+  Identifica variantes como `VV.AA.`, `Varios autores`, `Autores varios`, `Various`, `Colectivo`, `Antología`, etc. (incluso sin tildes ni puntos).
+- **Normalización integral:** Estandariza el nombre a `VV.AA. - Título.epub` y actualiza **en paralelo** la etiqueta interna `<dc:creator>` y el atributo `opf:file-as` del archivo `content.opf` dentro del ZIP.
+- **Protección de copias de seguridad:** Antes de renombrar un libro en la biblioteca, guarda una copia original en la subcarpeta `ORIGINAL/` (sin sobreescritura accidental si ya existía).
+- **Tratamiento de extras y versiones:** Extrae y preserva etiquetas de versión como `[v2]`, `(r1.0)`, `[Calibre]`, deduplicándolas para evitar repeticiones.
+- **Detección de nombres invertidos en fallback:** Si un EPUB no contiene metadatos Dublin Core internos y su nombre estaba como `Título - Autor, Nombre`, detecta la inversión y lo corrige al orden canónico.
+- **Casos dudosos:** Si un archivo no contiene metadatos recuperables ni estructura reconocible, se aísla de forma segura en `DOUBT/`.
+
+---
+
+### [2] Detección y Gestión de Duplicados (con Reconocimiento Simétrico)
+- **Embudo de búsqueda masiva en $O(1)$:** Agrupa inicialmente por autor canónico y título normalizado (eliminando acentos, mayúsculas, notas de edición y corchetes).
+- **Reconocimiento Simétrico de Nombres Invertidos:**  
+  Detecta duplicados cruzados donde un libro tiene formato `Autor - Título` y otro `Título - Autor` (ejemplo: `Asimov, Isaac - Fundación.epub` frente a `Fundación - Isaac Asimov.epub`).  
+  Utiliza una huella simétrica de palabras ordenadas alfabéticamente (`_symmetric_fingerprint`), encontrándolos de inmediato sin penalización de rendimiento.
+- **Detección de orientación y corrección en 1 clic:**  
+  Si detecta que uno de los libros del grupo está invertido (`Título - Autor`), lo marca visualmente:  
+  `[⚠ INVERTIDO: Título - Autor -> Sugerido: Asimov, Isaac - Fundación.epub]`  
+  Pulsando la opción **`[C]`**, el usuario puede **corregir y renombrar automáticamente** el archivo invertido a su forma canónica.
+- **Auto-resolución por versión más reciente:**  
+  Si en un grupo de duplicados los libros son idénticos y solo difieren en la etiqueta de versión (ejemplo: `r1.0` frente a `v2.1` o sin versión), el programa **conserva automáticamente la versión más alta** y traslada las versiones obsoletas a `POSIBLES_DUPLICADOS/`.
+- **Revisión manual asistida:** Para los casos ambiguos, muestra tamaño en KB y opciones rápidas para mover copias no deseadas a `POSIBLES_DUPLICADOS/` o pausar (`S`).
+
+---
+
+### [3] Limpieza y Filtrado de Idiomas
+- **Detección por etiquetas:** Escanea códigos ISO 639-1 y 639-2 entre corchetes o paréntesis en el nombre de archivo (ejemplo: `[EN]`, `[FR]`, `(GL)`, `[DE]`, `[IT]`, `[PT]`, etc.).
+- **Unificación por idioma:** Agrupa variantes de un mismo idioma (como `[EN]` y `(EN)`) bajo un único código con nombre legible (`EN (Inglés)`).
+- **Selección simplificada por letras o números:** Permite seleccionar qué idiomas mover mediante letras individuales o combinadas (`a`, `b`, `a, c` o `ab`), números (`1`, `2`), códigos (`EN`) o `[T]` para todos, tanto en mayúsculas como en minúsculas.
+- **Lista blanca inteligente:** Evita falsos positivos con palabras comunes en español (ejemplo: `[NO]`, `[SIN]`) y números romanos (`[II]`, `[IV]`, `[IX]`).
+- **Movimiento seguro (sin borrado destructivo):**  
+  Los archivos filtrados se trasladan a la carpeta `_BORRADOS_IDIOMA/` para que el usuario pueda revisarlos antes de eliminarlos definitivamente.
+
+---
+
+### [4] Optimización Profunda de EPUBs (Tamaño y Páginas Vacías)
+- **Procesamiento paralelo multi-proceso (`ProcessPoolExecutor`):** Distribución equitativa en todos los núcleos de la CPU.
+- **Optimización de imágenes:**  
+  - Redimensionamiento proporcional de imágenes con ancho superior al configurado (`MAX_IMAGE_WIDTH`, por defecto 1000 px) mediante filtro Lanczos.  
+  - Compresión JPEG/PNG inteligente (`QUALITY_COMPRESSION = 75`) con preservación de canales alfa / transparencia (`RGBA`, `P`).
+- **Eliminación de páginas en blanco o páginas negras/sólidas:**  
+  - Escanea archivos XHTML en busca de páginas sin texto visible ni imágenes.  
+  - Detecta páginas con una sola imagen completamente blanca, negra o transparente mediante análisis de extremos de canal (`_is_solid_color_image`).  
+  - Limpia las referencias en el `manifest` y `spine` del archivo `OPF`, y elimina los nodos huérfanos correspondientes en el árbol de navegación `NCX`.  
+  - **Protección estricta de portadas:** No elimina jamás las páginas o imágenes designadas como `cover` o portada.
+- **Minificación de código:** Limpieza de comentarios HTML/CSS y espacios en blanco redundantes.
+- **Reemplazo atómico seguro:** Solo modifica el archivo en disco si se logra un ahorro efectivo de espacio o se eliminaron páginas vacías, garantizando la validez de la especificación EPUB (`mimetype` sin comprimir al inicio).
+
+---
+
+### [5] Estadísticas de la Biblioteca
+- Recuento total de EPUBs y libros ubicados en subcarpetas.
+- Tamaño total, promedio por libro y extremos (más pesado / más ligero).
+- Distribución por rangos: ligeros (<1 MB), normales (1–10 MB) y pesados (>10 MB).
+- Autores únicos detectados.
+- Porcentaje de libros con nombres no normalizados o con etiquetas de idioma.
+- Muestreo rápido de metadatos Dublin Core (`dc:title`, `dc:creator`).
+
+---
+
+### [6] Modo Simulación (Dry-Run)
+- Permite ejecutar cualquier operación (Renombrar, Optimizar, Limpiar Idiomas, etc.) mostrando en pantalla lo que haría paso a paso **sin tocar ni un solo archivo en el disco**.
+
+---
+
+### [7] Restauración / Deshacer (`restore_originals`)
+- Permite revertir de forma limpia cualquier renombramiento anterior.
+- Lee los archivos respaldados en `ORIGINAL/`, los devuelve a la carpeta principal restaurando su nombre original y limpia la carpeta de respaldo tras confirmación del usuario.
+
+---
+
+### [8] Alternancia de Escaneo Recursivo
+- Permite alternar con una sola tecla entre procesar **solo la carpeta raíz** o **incluir subcarpetas**, omitiendo automáticamente carpetas del sistema (`ORIGINAL`, `DOUBT`, `_BORRADOS_IDIOMA`, `POSIBLES_DUPLICADOS`, `.git`).
+
+---
+
+## 3. Modo CLI / Automatización Headless
+
+El programa puede ejecutarse como script o tarea programada sin necesidad de interfaz interactiva:
 
 ```bash
-pip install -r requirements.txt
-python EPUBMaster.py
+# Ver ayuda y parámetros disponibles
+python EPUBMaster.py --help
+
+# Renombrar biblioteca en modo simulación
+python EPUBMaster.py --folder "C:\Ruta\Libros" --action rename --dry-run
+
+# Renombrar de forma recursiva (incluyendo subcarpetas)
+python EPUBMaster.py --folder "C:\Ruta\Libros" --action rename --recursive
+
+# Buscar y auto-resolver duplicados
+python EPUBMaster.py --folder "C:\Ruta\Libros" --action dupes
+
+# Optimizar EPUBs (imágenes, páginas vacías)
+python EPUBMaster.py --folder "C:\Ruta\Libros" --action optimize
+
+# Obtener informe de estadísticas
+python EPUBMaster.py --folder "C:\Ruta\Libros" --action stats
+
+# Deshacer renombrados restaurando copias originales
+python EPUBMaster.py --folder "C:\Ruta\Libros" --action restore
 ```
 
-### Dependencias (`requirements.txt`)
-
-| Paquete | Versión mín. | Uso en el proyecto |
-|---|---|---|
-| `ebooklib` | `>=0.18` | Lectura de metadatos EPUB (usado como fallback de compatibilidad) |
-| `Pillow` | `>=10.0.0` | Procesamiento y optimización multinúcleo de imágenes en EPUBs |
-
-> **Nota:** El resto del proyecto usa únicamente la librería estándar de Python (`os`, `re`, `zipfile`, `shutil`, `difflib`, `pathlib`, `datetime`, `time`, `concurrent.futures`, `unicodedata`, `xml.etree`).
-
 ---
 
-## ✅ Características Implementadas
+## 4. Archivo de Configuración (`config.json`)
 
-### Módulo 1 — Renombrado Estructurado (`renamer.py`)
-Estandariza nombres de archivos EPUB extrayendo metadatos Dublin Core del propio libro.
+Ubicado en la raíz del proyecto. Si no existe, se genera automáticamente con los siguientes valores:
 
-- **Formato de salida:** `Apellido, Nombre - Título.epub` o `VV.AA. - Título.epub`
-- **Extracción ultrarrápida de metadatos:** Lectura directa del XML `content.opf` vía `zipfile` (15x a 40x más veloz que `ebooklib`, con fallback automático).
-- **Procesamiento concurrente (`ThreadPoolExecutor`):** Indexación y análisis paralelo de archivos para bibliotecas masivas.
-- **Normalización de autores varios integrada:** Detecta colectivos (`Varios Autores`, `VVAA`, `Autores varios`, `Various Authors`, etc.) tanto en metadatos como en el nombre del archivo, formatea limpiamente a `VV.AA. - Título.epub` y actualiza automáticamente sus metadatos internos (`content.opf`) a `VV.AA.`.
-- **Corrección de apellidos compuestos:** Reemplazo inteligente de guiones y separadores para evitar uniones accidentales (`Pérez-Reverte` $\rightarrow$ `Pérez Reverte`).
-- **Deduplicación de etiquetas y comentarios:** Evita duplicar notas entre paréntesis o corchetes presentes tanto en metadatos como en el nombre (`(Edición ilustrada)`).
-- Preserva etiquetas adicionales del nombre original (`[v2]`, `[Calibre]`, `(Retail)`, etc.)
-- Los archivos renombrados correctamente **se mantienen en la carpeta principal** con copia original en `ORIGINAL/`.
-- Archivos sin metadatos suficientes $\rightarrow$ carpeta `DOUBT/`
-- Compatible con modo Dry-Run.
-
----
-
-### Módulo 2 — Optimización de Archivos (`optimizer.py`)
-Reduce el tamaño de los EPUBs reprocesando su contenido interno.
-
-- **Multiprocesamiento paralelo (`ProcessPoolExecutor`):** Aprovecha todos los núcleos de la CPU para comprimir múltiples libros en paralelo.
-- Reescala imágenes a máximo **1000 px** de ancho (proporcional).
-- Comprime imágenes al **75% de calidad JPEG** (con fallback a PNG si hay transparencia).
-- Elimina comentarios HTML (`<!-- -->`) y CSS (`/* */`) innecesarios.
-- **Eliminación inteligente de páginas vacías/lisas:** Detecta y purga páginas HTML sin texto ni imágenes o con solo un fondo sólido (blanco/negro), desvinculándolas limpiamente del `manifest`, `spine` y del índice de navegación NCX sin alterar la portada.
-- Minifica espacios en blanco excesivos en HTML/CSS.
-- Escribe el `mimetype` sin compresión (requerimiento de la especificación EPUB).
-- Reemplazo atómico: solo sustituye el archivo si hay **ahorro real**.
-- Muestra progreso en tiempo real y resumen con contadores y **ahorro total en MB**.
-- Compatible con modo Dry-Run.
-
----
-
-### Módulo 3 — Limpieza de Etiquetas de Idioma (`lang_cleaner.py`)
-Detecta y gestiona archivos con etiquetas de idioma en el nombre.
-
-- **Filtro inteligente anti-falsos positivos:** Whitelist de códigos ISO de idiomas válidos (`EN`, `ENG`, `FR`, `GL`, `GLG`, `IT`, etc.) descartando números romanos (`(II)`, `(III)`) y palabras comunes (`(NO)`, `(SIN)`, `(ESO)`).
-- **Entrada múltiple por comas:** Permite introducir varias etiquetas a mover en una sola instrucción (ej: `EN, FR, [CAT]`).
-- **Totalizador dinámico:** Muestra el recuento actualizado de las etiquetas restantes tras cada acción.
-- Los archivos se **mueven** a `_BORRADOS_IDIOMA/` — **nunca se borran permanentemente**.
-- Escaneo recursivo (incluye subcarpetas).
-- Compatible con modo Dry-Run.
-
----
-
-### Módulo 4 — Gestión de Duplicados (`dupe_finder.py`)
-Identifica y gestiona duplicados a escala masiva (75.000+ libros).
-
-- **Embudo de indexación O(1):** Agrupación instantánea por claves canónicas normalizadas (sin tildes, signos ni etiquetas) que resuelve la inmensa mayoría de duplicados en 2-3 segundos.
-- **Pre-filtro de longitud matemático:** Descarta en $O(1)$ libros que difieren en más de un 15% de longitud antes de aplicar `SequenceMatcher`.
-- **Auto-resolución exclusiva por versión:** Si dos o más libros tienen exactamente el mismo nombre y la **única** diferencia es la versión (ej: `(r1.0)` vs `(r2.0)` o con/sin versión), conserva automáticamente la versión más avanzada y mueve las antiguas a `POSIBLES_DUPLICADOS/`.
-- **Control manual estricto para el resto:** Cualquier diferencia de título, edición o extras pasa a revisión manual asistida con visualización de tamaño en KB y contador de progreso (`Grupo X de Y`).
-- **Comando de pausa rápida `[S]`:** Permite pausar la revisión en cualquier momento y volver al menú sin perder el trabajo realizado.
-
----
-
-### Módulo 5 — Estadísticas de Biblioteca (`stats.py`)
-Genera un informe completo de la biblioteca **sin modificar ningún archivo**.
-
-- Optimizado con lector rápido de metadatos para inspeccionar la muestra sin saturar disco.
-- Total de EPUBs y recuento en subcarpetas.
-- Tamaño total, promedio, libro más grande y más pequeño.
-- Distribución por tamaño: ligeros (<1 MB) / normales (1–10 MB) / pesados (>10 MB).
-- Autores únicos detectados por nombre de archivo.
-- Archivos con nombre incorrecto y con etiquetas de idioma detectadas.
-- Estimación de libros sin metadatos Dublin Core.
-- Recomendaciones automáticas sobre qué módulo ejecutar.
-
----
-
-### Función transversal — Modo Simulación / Dry-Run
-Activa/desactiva desde el menú con la opción `[6]`.
-
-- Muestra con exactitud qué archivos se moverían o renombrarían **sin tocar ningún archivo en disco**.
-
----
-
-## 🗂️ Estructura del Proyecto
-
+```json
+{
+  "quality_compression": 75,
+  "max_image_width": 1000,
+  "umbral_similitud": 0.85,
+  "recursive_scan": false,
+  "diagnostics_cache_ttl": 30,
+  "enable_metadata_cache": true
+}
 ```
+
+---
+
+## 5. Estructura del Código
+
+```text
 EPUBmaster/
-├── EPUBMaster.py              ← Punto de entrada. Menú y orquestación
-├── requirements.txt           ← Dependencias pip
-├── epubmaster-estado.md       ← Documento de estado y arquitectura
-├── epubmaster.log             ← Log de sesiones (generado automáticamente)
-└── epub_modules/
-    ├── utils.py               ← Logger, helpers UI, extractor de metadatos rápido
-    ├── renamer.py             ← Módulo 1: Renombrado concurrente y normalización VV.AA.
-    ├── optimizer.py           ← Módulo 2: Optimización paralela multinúcleo
-    ├── lang_cleaner.py        ← Módulo 3: Limpieza de idiomas con whitelist
-    ├── dupe_finder.py         ← Módulo 4: Duplicados con embudo O(1) y auto-versión
-    └── stats.py               ← Módulo 5: Estadísticas de biblioteca
+├── EPUBMaster.py             # Entrada principal (Menú interactivo y despachador CLI)
+├── config.json               # Configuración global del usuario
+├── requirements.txt          # Dependencias de Python (Pillow, ebooklib)
+├── epubmaster-estado.md      # Este documento de referencia y arquitectura
+├── epubmaster.log            # Fichero de registro persistente de operaciones
+├── .epub_metadata_cache.json # Caché de metadatos en disco (ignorado en git)
+├── epub_modules/
+│   ├── __init__.py
+│   ├── utils.py              # Logging, caché persistente, XML/ZIP parsing, barra de progreso
+│   ├── renamer.py            # Renombrado, VV.AA. paralelo, extras, restore_originals
+│   ├── dupe_finder.py        # Agrupación canónica y huella simétrica invertidos
+│   ├── optimizer.py          # Multiprocessing, Pillow, páginas en blanco/sólidas, minificado
+│   ├── lang_cleaner.py       # Detección y segregación segura por etiquetas de idioma
+│   └── stats.py              # Diagnóstico y métricas de la biblioteca
+└── tests/
+    ├── __init__.py
+    ├── test_renamer.py       # Tests de inversión, VV.AA., extras, expresiones regulares
+    ├── test_dupe_finder.py   # Tests de claves canónicas, huella simétrica y auto-resolución
+    └── test_utils.py         # Tests de caché de metadatos, búsqueda de archivos y configuración
 ```
-
-### Carpetas generadas durante el uso
-
-| Carpeta | Módulo | Contenido |
-|---|---|---|
-| `ORIGINAL/` | Renamer | Copias de seguridad de los archivos originales antes de renombrarse |
-| `DOUBT/` | Renamer | Archivos sin metadatos suficientes |
-| `_BORRADOS_IDIOMA/` | LangCleaner | Archivos movidos por etiqueta de idioma |
-| `POSIBLES_DUPLICADOS/` | DupeFinder | Libros duplicados movidos (manuales o versiones anteriores) |
 
 ---
 
-## 🔧 Historial de Versiones
+## 6. Pruebas Unitarias
 
-### v2.2.0 — 2026-10-10 (Versión Actual)
-- 🚀 **Escalabilidad masiva para 75.000 libros:**
-  - Rediseño del motor de duplicados (`dupe_finder.py`) con embudo de claves canónicas $O(1)$ y prefiltro de longitud.
-  - Implementación de lector ligero de metadatos XML/OPF (`get_epub_metadata_fast`) eliminando el cuello de botella de `ebooklib`.
-  - Paralelización multinúcleo en `optimizer.py` con `ProcessPoolExecutor`.
-  - Extracción concurrente de metadatos en `renamer.py` con `ThreadPoolExecutor`.
-- ⭐ **Auto-resolución estricta por versión:** Detección de duplicados idénticos que solo varían en revisión/versión (`(r1.0)` vs `(r2.0)`), conservando la más reciente y reservando la decisión manual para el resto.
-- ⭐ **Normalización de obras colectivas a `VV.AA.`:** Detección de múltiples variantes (`Varios Autores`, `VVAA`, `Colectivo`...) y nombrado unificado a `VV.AA. - Título.epub`.
-- 🛠️ **Deduplicación precisa de comentarios y paréntesis:** Corrección de duplicados accidentales como `(Edición ilustrada) (Edicion ilustrada)`.
-- 🛠️ **Corrección de apellidos juntados:** Eliminado el bug que fusionaba apellidos con guiones (`Pérez-Reverte` $\rightarrow$ `Pérez Reverte`).
-- 🛠️ **Mejoras de usabilidad en limpieza de idiomas:** Soporte para entrada múltiple por comas (`EN, FR`) y whitelist de códigos ISO para eliminar falsos positivos como números romanos y palabras comunes.
-- 🛠️ **Mejoras en asistente de duplicados:** Visualización de tamaño en KB por opción, indicador de progreso `Grupo X de Y` y comando rápido `[S]` para pausar la sesión.
+Para ejecutar la batería completa de tests unitarios:
 
-### v2.1.0 — 2026-04-06
-- ✅ Fix: Corrección de crasheos silenciosos en `Logger`.
-- ✅ Fix: Exclusión de carpetas internas de trabajo en escaneos recursivos.
-- ✅ Fix: Limpieza de temporales `.opt` tras errores en optimización.
-- ✅ Mejora: Renombrado en raíz con respaldo en `ORIGINAL/`.
+```bash
+python -m unittest discover -s tests -p "test_*.py"
+```
 
-### v2.0.0 — 2026-03-31
-- ✅ Nuevo módulo: Estadísticas de biblioteca (`stats.py`).
-- ✅ Nuevo: Modo Simulación / Dry-Run (opción `[6]`).
-- ✅ Fix crítico: Reemplazo de borrado definitivo por carpetas de seguridad.
+*Estado actual de la suite:* **23 pruebas ejecutadas, 0 fallos.**

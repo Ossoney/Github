@@ -1,9 +1,14 @@
 # EPUB Master Suite — Dependencias
 # Instalar con: pip install -r requirements.txt
-# Requiere Python 3.8 o superior
+# Requiere Python 3.8 o superior (probado en Python 3.14)
+# Para documentación completa de funcionalidades, consulta: epubmaster-estado.md
 
-# Lectura y escritura de archivos EPUB (metadatos Dublin Core, estructura interna)
+# Procesamiento y optimización de imágenes (compresión, redimensionado y análisis de páginas en blanco/sólidas)
+Pillow>=10.0.0
+
+# Lectura y escritura de archivos EPUB (metadatos Dublin Core de respaldo)
 ebooklib>=0.18
 
-# Procesamiento y optimización de imágenes dentro de los EPUBs
-Pillow>=10.0.0
+# Nota: Todo el resto de la suite (concurrencia paralela, análisis ZIP/XML ultrarrápido,
+# expresiones regulares, caché JSON, CLI argparse y tests unitarios) utiliza
+# exclusivamente la biblioteca estándar de Python (sin dependencias externas pesadas).

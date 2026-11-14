@@ -4,6 +4,7 @@ Contiene perfiles de dispositivos, generadores de EPUB, división de páginas do
 extracción de cómics (CBZ y CBR), selector gráfico de carpetas y utilidades de log/consola.
 """
 
+import difflib
 import io
 import os
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from xml.sax.saxutils import escape as xml_escape
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 try:
     import numpy as np
@@ -306,7 +307,8 @@ def preprocess_image_for_ocr(img: Image.Image) -> Image.Image:
     Preprocesa una imagen escaneada para maximizar la precisión de Tesseract OCR:
     1. Conversión a escala de grises
     2. Enderezado de inclinación (Deskew)
-    3. Binarización adaptativa ligera que aísla la tinta y elimina sombras/fondo amarillo
+    3. Limpieza de bordes oscuros / sombras de lomo del escáner
+    4. Conservación de escala de grises para el binarizador adaptativo de Leptonica/Tesseract
     """
     try:
         gray = img.convert('L')
@@ -317,65 +319,262 @@ def preprocess_image_for_ocr(img: Image.Image) -> Image.Image:
 
         if HAS_NUMPY:
             arr = np.array(gray)
-            med = float(np.median(arr))
-            thresh = max(110, min(195, int(med * 0.85)))
-            enhanced = gray.point(lambda p: 255 if p > thresh else 0)
-            return enhanced
+            h, w = arr.shape
+            # Limpiar bordes extremos oscuros (sombra del lomo o margen del escáner en bordes de ~2.5%)
+            border_x = max(8, int(w * 0.025))
+            if arr[:, :border_x].mean() < 210:
+                arr[:, :border_x] = 255
+            if arr[:, -border_x:].mean() < 210:
+                arr[:, -border_x:] = 255
+            return Image.fromarray(arr)
+        return gray
     except Exception:
         pass
     return img.convert('L')
 
-def clean_ocr_text_stream(raw_text: str) -> str:
+def repair_damaged_text_artifacts(text: str) -> str:
+    """
+    Restaura caracteres corrompidos (\ufffd / rombo ) debidos a fuentes PDF sin
+    tabla ToUnicode o colisiones de codificación habituales en libros en español:
+    - Palabras con letras espaciadas (ej: C o n t e n i d o -> Contenido, P r ó l o g o -> Prólogo)
+    - Comillas de apertura y cierre (ej: De inmigrante... EXITOSO -> “De inmigrante... EXITOSO”)
+    - Tildes perdidas en palabras comunes (ms -> más, est -> está, etc.)
+    - Desinencias verbales y sustantivos regulares (-cin -> -ción, -sin -> -sión)
+    """
+    if not text:
+        return text
+
+    # Restaurar palabras con letras artificialmente espaciadas por maquetación de títulos
+    if re.search(r'\b[a-zA-ZáéíóúüñÁÉÍÓÚÜÑ]\s+[a-zA-ZáéíóúüñÁÉÍÓÚÜÑ]\s+[a-zA-ZáéíóúüñÁÉÍÓÚÜÑ]\s+[a-zA-ZáéíóúüñÁÉÍÓÚÜÑ]\b', text):
+        def _fix_spaced_line(line: str) -> str:
+            tokens = re.split(r'(\s{2,})', line)
+            def _fix_tok(tok: str) -> str:
+                parts = tok.split(' ')
+                if len(parts) >= 2 and sum(len(p) == 1 for p in parts) >= len(parts) * 0.7:
+                    return ''.join(parts)
+                return tok
+            return ''.join(_fix_tok(t) for t in tokens)
+        text = '\n'.join(_fix_spaced_line(l) for l in text.splitlines())
+
+    bad = '\ufffd'
+    if bad not in text:
+        return text
+
+    # 1. Signos de apertura ortográficos (¿, ¡, “, ”)
+    #  seguido de texto que termina en ? -> ¿
+    text = re.sub(r'(^|[\s(\[{])' + bad + r'(?=[^.!?]*\?)', r'\1¿', text)
+    #  seguido de texto que termina en ! -> ¡
+    text = re.sub(r'(^|[\s(\[{])' + bad + r'(?=[^.!?]*\!)', r'\1¡', text)
+    #  al inicio de cita o palabra -> comilla de apertura “
+    text = re.sub(r'(^|[\s(\[{])' + bad + r'([a-zA-Z\u00C0-\u017F])', r'\1“\2', text)
+    # Letra o puntuación seguida de  -> comilla de cierre ”
+    text = re.sub(r'([a-zA-Z\u00C0-\u017F.!?])' + bad + r'($|[\s)\]}.,;:!?])', r'\1”\2', text)
+
+    # 2. Desinencias y sufijos comunes en español
+    text = re.sub(r'(\w+)ci' + bad + r'n\b', r'\g<1>ción', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\w+)si' + bad + r'n\b', r'\g<1>sión', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\w+)gi' + bad + r'n\b', r'\g<1>gión', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\w+)z' + bad + r'n\b', r'\g<1>zón', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\w+)tr' + bad + r'n\b', r'\g<1>trón', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\w+)dr' + bad + r'n\b', r'\g<1>drón', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\w+)ti' + bad + r'n\b', r'\g<1>tión', text, flags=re.IGNORECASE)
+    # Desinencias verbales en condicional e imperfecto (-aría, -ería, -iría, -ía)
+    text = re.sub(r'(\b\w{3,})(ar|er|ir|ur|ec|nd|ov|av|dr|br|qu|ll|ñ|g|v)' + bad + r'a\b', r'\1\2ía', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\b\w{3,})(ar|er|ir|ur|ec|nd|ov|av|dr|br|qu|ll|ñ|g|v)' + bad + r'as\b', r'\1\2ías', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\b\w{3,})(ar|er|ir|ur|ec|nd|ov|av|dr|br|qu|ll|ñ|g|v)' + bad + r'amos\b', r'\1\2íamos', text, flags=re.IGNORECASE)
+
+    # 3. Palabras frecuentes con tilde o eñe
+    common_fixes = [
+        (r'\bm' + bad + r's\b', 'más'),
+        (r'\best' + bad + r'\b', 'está'),
+        (r'\best' + bad + r'n\b', 'están'),
+        (r'\btambi' + bad + r'n\b', 'también'),
+        (r'\bdespu' + bad + r's\b', 'después'),
+        (r'\badem' + bad + r's\b', 'además'),
+        (r'\bas' + bad + r'\b', 'así'),
+        (r'\baqu' + bad + r'\b', 'aquí'),
+        (r'\bs' + bad + r'\b', 'sí'),
+        (r'\bqu' + bad + r'\b', 'qué'),
+        (r'\bc' + bad + r'mo\b', 'cómo'),
+        (r'\bcu' + bad + r'ndo\b', 'cuándo'),
+        (r'\bd' + bad + r'nde\b', 'dónde'),
+        (r'\bqui' + bad + r'n\b', 'quién'),
+        (r'\bporqu' + bad + r'\b', 'porqué'),
+        (r'\btodav' + bad + r'a\b', 'todavía'),
+        (r'\bd' + bad + r'a\b', 'día'),
+        (r'\bd' + bad + r'as\b', 'días'),
+        (r'\bhab' + bad + r'a\b', 'había'),
+        (r'\bhab' + bad + r'an\b', 'habían'),
+        (r'\bpod' + bad + r'a\b', 'podía'),
+        (r'\bten' + bad + r'a\b', 'tenía'),
+        (r'\bser' + bad + r'a\b', 'sería'),
+        (r'\ba' + bad + r'o\b', 'año'),
+        (r'\ba' + bad + r'os\b', 'años'),
+        (r'\bse' + bad + r'or\b', 'señor'),
+        (r'\bse' + bad + r'ora\b', 'señora'),
+        (r'\bni' + bad + r'o\b', 'niño'),
+        (r'\bni' + bad + r'a\b', 'niña'),
+        (r'\bpeque' + bad + r'o\b', 'pequeño'),
+        (r'\bpeque' + bad + r'a\b', 'pequeña'),
+        (r'\bp' + bad + r'gina\b', 'página'),
+        (r'\bp' + bad + r'ginas\b', 'páginas'),
+        (r'\bpr' + bad + r'logo\b', 'prólogo'),
+        (r'\bep' + bad + r'grafe\b', 'epígrafe'),
+        (r'\bcap' + bad + r'tulo\b', 'capítulo'),
+        (r'\bcap' + bad + r'tulos\b', 'capítulos'),
+        (r'\bt' + bad + r'tulo\b', 'título'),
+        (r'\bt' + bad + r'tulos\b', 'títulos'),
+        (r'\bespa' + bad + r'ol\b', 'español'),
+        (r'\bespa' + bad + r'ola\b', 'española'),
+        (r'\bespa' + bad + r'oles\b', 'españoles'),
+        (r'\bespa' + bad + r'olas\b', 'españolas'),
+        (r'\bcoraz' + bad + r'n\b', 'corazón'),
+        (r'\braz' + bad + r'n\b', 'razón'),
+        (r'\buni' + bad + r'n\b', 'unión'),
+        (r'\bopini' + bad + r'n\b', 'opinión'),
+        (r'\bpasici' + bad + r'n\b', 'posición'),
+        (r'\bvisi' + bad + r'n\b', 'visión'),
+        (r'\bpas' + bad + r'n\b', 'pasión'),
+        (r'\billusi' + bad + r'n\b', 'ilusión'),
+        (r'\b' + bad + r'l\b', 'él'),
+        (r'(\ben|para|de|a|hacia|sobre)\s+' + bad + r'\b', r'\1 él'),
+        (r'(\ben|para|de|hacia|sobre)\s+m' + bad + r'\b', r'\1 mí'),
+        (r'(\ben|para|de|hacia|sobre)\s+t' + bad + r'\b', r'\1 ti'),
+        (r'\bdar' + bad + r'\b', 'daré'),
+        (r'\bestar' + bad + r'\b', 'estará'),
+        (r'\btendr' + bad + r'\b', 'tendrá'),
+        (r'\bhabr' + bad + r'\b', 'habrá'),
+        (r'\bser' + bad + r'\b', 'será'),
+        (r'\bvivi' + bad + r'\b', 'vivió'),
+        (r'\bmuri' + bad + r'\b', 'murió'),
+        (r'\bnaci' + bad + r'\b', 'nació'),
+        (r'\bsurgi' + bad + r'\b', 'surgió'),
+        (r'\blleg' + bad + r'\b', 'llegó'),
+        (r'\bpas' + bad + r'\b', 'pasó'),
+        (r'\bqued' + bad + r'\b', 'quedó'),
+        (r'\bdej' + bad + r'\b', 'dejó'),
+        (r'\btom' + bad + r'\b', 'tomó'),
+    ]
+
+    for pat, rep in common_fixes:
+        text = re.sub(pat, rep, text, flags=re.IGNORECASE)
+
+    return text
+
+def clean_ocr_text_stream(raw_text: str, book_title: str = "", book_author: str = "") -> str:
     """
     Post-procesamiento y limpieza de texto OCR:
-    1. Filtra cabeceras y números de página aislados (ej. '124' o 'Pág. 124')
-    2. Une palabras partidas por guión de final de línea (de-hyphenation)
-    3. Reconstruye párrafos continuos fluidos evitando saltos de línea a mitad de oración
+    1. Preserva separaciones naturales de párrafos y títulos (bloques entre dobles saltos de línea)
+    2. Filtra cabeceras recurrentes (título del libro y autor), títulos repetidos y números de página aislados
+    3. Une palabras partidas por guión de final de línea (de-hyphenation)
+    4. Reconstruye párrafos continuos fluidos sin juntar títulos independientes con el cuerpo
     """
     if not raw_text:
         return ''
 
-    lines = [l.strip() for l in raw_text.splitlines() if l.strip()]
+    # Normalizar saltos de línea
+    text = raw_text.replace('\r\n', '\n').replace('\r', '\n')
+
+    # Filtrar cabecera en las primeras líneas si es un número, título o autor recurrente
+    lines = [l for l in text.split('\n')]
+    core_title = re.split(r'\s*[-–—(]\s*', book_title)[0].strip() if book_title else ""
+    norm_title = re.sub(r'\W+', '', core_title.lower()) if core_title else ""
+
+    core_author = re.split(r'\s*[-–—(]\s*', book_author)[0].strip() if book_author else ""
+    norm_author = re.sub(r'\W+', '', core_author.lower()) if core_author else ""
+    author_parts = [re.sub(r'\W+', '', p.lower()) for p in core_author.split() if len(p) >= 3]
+
+    def _is_running_header(l_str: str) -> bool:
+        s = l_str.strip()
+        if not s:
+            return True
+        s_clean = re.sub(r'^[\|\:\.\-\s«»=]+|[\|\:\.\-\s«»=]+$', '', s).strip()
+        if not s_clean:
+            return True
+        # Ruido de borde de escáner en cabecera (líneas aisladas de 1 a 3 caracteres no alfanuméricos o mayúsculas sueltas como 'PEA', '==', '|')
+        if len(s_clean) <= 3 and not s_clean.isdigit() and not re.match(r'^[ivxlcdm]+$', s_clean, re.I):
+            return True
+        if s_clean.isdigit() or re.match(r'^(p[aá]g\.?\s*\d+|\d+\s*[-/|]\s*\d+|[ivxlcdm]+)$', s_clean, re.IGNORECASE):
+            return True
+        # Encabezado con número y título del libro o autor (ej. "20 Ken BLANCHARD" o "40 El poder del pensamiento flexible" o "Tres tipos de mentes... 41")
+        if re.match(r'^\d+\s+[A-Za-zÁÉÍÓÚáéíóúñÑ]', s_clean) or re.search(r'[A-Za-zÁÉÍÓÚáéíóúñÑ]\s+\d+$', s_clean):
+            if len(s_clean) < 65:
+                return True
+        norm_s = re.sub(r'\W+', '', s_clean.lower())
+        if norm_title and len(s_clean) < 70:
+            if norm_s and (norm_s in norm_title or norm_title in norm_s):
+                return True
+            if len(norm_s) >= 8 and len(norm_title) >= 8:
+                if difflib.SequenceMatcher(None, norm_s, norm_title).ratio() >= 0.65:
+                    return True
+        if (norm_author or author_parts) and len(s_clean) < 55:
+            if norm_author and (norm_s in norm_author or norm_author in norm_s):
+                return True
+            if any(p in norm_s for p in author_parts):
+                return True
+            # Tolerancia a erratas tipográficas en el autor (ej: Schopenahuer vs Schopenhauer)
+            if any(len(p) >= 5 and difflib.SequenceMatcher(None, norm_s, p).ratio() >= 0.70 for p in author_parts):
+                return True
+            if len(norm_s) >= 6 and len(norm_author) >= 6:
+                if difflib.SequenceMatcher(None, norm_s, norm_author).ratio() >= 0.55:
+                    return True
+        return False
+
+    while lines and _is_running_header(lines[0]):
+        lines.pop(0)
+
+    # Filtrar pie en las últimas líneas
+    while lines and (not lines[-1].strip() or lines[-1].strip().isdigit() or re.match(r'^(p[aá]g\.?\s*\d+|\d+\s*[-/|]\s*\d+|[ivxlcdm]+)$', lines[-1].strip(), re.IGNORECASE)):
+        lines.pop()
+
     if not lines:
         return ''
 
-    # Filtrar encabezado típico (número aislado o cabecera de página)
-    if lines and (lines[0].isdigit() or re.match(r'^(p[aá]g\.?\s*\d+|\d+\s*[-/|]\s*\d+|[ivxlcdm]+)$', lines[0], re.IGNORECASE)):
-        lines = lines[1:]
-
-    # Filtrar pie de página típico
-    if lines and (lines[-1].isdigit() or re.match(r'^(p[aá]g\.?\s*\d+|\d+\s*[-/|]\s*\d+|[ivxlcdm]+)$', lines[-1], re.IGNORECASE)):
-        lines = lines[:-1]
-
     text = '\n'.join(lines)
-    # De-hyphenation: unir palabras cortadas con guión al final de la línea
-    text = re.sub(r'(\b\w+)[-\u2010\u2013\u2014]\s*\n\s*(\w+\b)', r'\1\2', text)
 
-    # Reconstrucción de párrafos
-    paragraphs = []
-    current_para = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            if current_para:
-                paragraphs.append(' '.join(current_para))
-                current_para = []
+    # Dividir por bloques de párrafos separados por líneas en blanco
+    raw_blocks = [b.strip() for b in re.split(r'\n\s*\n', text) if b.strip()]
+    cleaned_paragraphs = []
+
+    for block in raw_blocks:
+        b_lines = [l.strip() for l in block.splitlines() if l.strip()]
+        if not b_lines:
             continue
 
-        if current_para:
-            prev = current_para[-1]
-            if prev.endswith(('.', '!', '?', ':')) and (line[0].isupper() or line.startswith(('-', '—', '«', '"'))):
-                paragraphs.append(' '.join(current_para))
-                current_para = [line]
+        # Limpiar ruido residual de margen al inicio de líneas (ej: "eS: —No sé" -> "—No sé")
+        cleaned_b_lines = []
+        for l in b_lines:
+            cl = re.sub(r'^[a-zA-Z]{1,2}[:;.,\-~«»|]+\s*(?=[—–-]\s*|\b[A-ZÁÉÍÓÚ])', '', l)
+            cleaned_b_lines.append(cl)
+
+        # Si el bloque parece una lista o índice (líneas con puntos suspensivos, números al final, números romanos o líneas cortas)
+        has_toc_lines = any(re.search(r'[\.·•…\-_~]{2,}|\.{2,}\s*\d+|\b\d{1,4}$', l) for l in cleaned_b_lines)
+        has_roman_or_num = any(re.match(r'^(?:[ivxlcdm]+|\d+)[\.\-\s]', l, re.IGNORECASE) for l in cleaned_b_lines)
+        is_list_block = (len(cleaned_b_lines) >= 2 and sum(len(l) < 65 for l in cleaned_b_lines) >= len(cleaned_b_lines) * 0.75 and any(re.match(r'^[A-ZÁÉÍÓÚÑ]', l) for l in cleaned_b_lines))
+        if (has_toc_lines or has_roman_or_num or is_list_block) and len(cleaned_b_lines) >= 2:
+            for l in cleaned_b_lines:
+                if l:
+                    cleaned_paragraphs.append(l)
+            continue
+
+        # Si el bloque es una sola línea corta (posible título o encabezado), mantenerlo aislado
+        if len(cleaned_b_lines) == 1:
+            cleaned_paragraphs.append(cleaned_b_lines[0])
+            continue
+
+        # Unir líneas dentro del bloque aplicando de-hyphenation
+        joined = []
+        for l in cleaned_b_lines:
+            if joined and re.search(r'[\w\u00C0-\u017F][-\u2010\u2013\u2014]$', joined[-1]):
+                joined[-1] = re.sub(r'[-\u2010\u2013\u2014]$', '', joined[-1]) + l
             else:
-                current_para.append(line)
-        else:
-            current_para.append(line)
+                joined.append(l)
 
-    if current_para:
-        paragraphs.append(' '.join(current_para))
+        para_text = ' '.join(joined)
+        if para_text:
+            cleaned_paragraphs.append(para_text)
 
-    return '\n\n'.join(paragraphs)
+    return '\n\n'.join(cleaned_paragraphs)
 
 # =========================================================
 # DIVISIÓN DE PÁGINAS DOBLES (DOUBLE-PAGE SPLIT)
@@ -442,8 +641,28 @@ body { margin: 0; padding: 5% 8%; font-family: "Segoe UI", sans-serif; font-size
 h1, h2, h3 { color: #ffffff; text-align: center; margin-top: 1.5em; border-bottom: 1px solid #333; padding-bottom: 0.3em; }
 p { text-indent: 1.5em; margin: 0.5em 0; }
 strong { font-weight: bold; } em { font-style: italic; }
+blockquote { margin: 1.5em 1em; padding: 0.8em 1.2em; border-left: 3px solid #4a90e2; background-color: rgba(255, 255, 255, 0.05); font-style: italic; }
+.pensamiento-minuto { margin: 1.5em 0.5em; padding: 1em 1.2em; border-left: 4px solid #4a90e2; background-color: rgba(255, 255, 255, 0.06); border-radius: 4px; font-style: italic; }
+.pensamiento-titulo { font-weight: bold; font-style: normal; text-transform: uppercase; font-size: 0.9em; letter-spacing: 1px; color: #4a90e2; margin-bottom: 0.5em; text-indent: 0 !important; }
 .img-container { text-align: center; margin: 2em 0; }
 .img-container img { max-width: 100%; height: auto; border-radius: 8px; }
+
+/* Estilos de páginas preliminares (Front Matter) */
+.portadilla { text-align: center; margin: 3em 1em; }
+.portadilla-autor { font-size: 1.1em; letter-spacing: 2px; text-transform: uppercase; color: #a0a0a0; text-indent: 0 !important; margin-bottom: 2em; }
+.portadilla-titulo { font-size: 2em; font-weight: bold; color: #ffffff; border: none; margin: 1em 0; text-indent: 0 !important; }
+.portadilla-original { font-size: 1em; font-style: italic; color: #888888; text-indent: 0 !important; margin-bottom: 1.5em; }
+.portadilla-subtitulo { font-size: 1.15em; font-style: italic; color: #cccccc; text-indent: 0 !important; margin-bottom: 1.5em; }
+.portadilla-desc { font-size: 0.95em; color: #aaaaaa; text-indent: 0 !important; margin-bottom: 2.5em; }
+.portadilla-editorial { font-size: 0.9em; letter-spacing: 1px; text-transform: uppercase; color: #777777; text-indent: 0 !important; margin-top: 3em; }
+
+.pagina-legal { font-size: 0.82em; line-height: 1.45; color: #a0a0a0; margin: 2em 1em; text-align: left; }
+.pagina-legal h1 { font-size: 1.1em; text-align: left; border: none; color: #cccccc; margin-bottom: 1.5em; }
+.pagina-legal p { text-indent: 0 !important; margin: 0.4em 0; }
+
+.dedicatoria-box { margin: 3em 1.5em; font-style: italic; text-align: justify; }
+.dedicatoria-box h1 { font-style: normal; margin-bottom: 1.5em; }
+.dedicatoria-firma { text-align: right; font-style: normal; font-weight: bold; margin-top: 2em; text-indent: 0 !important; color: #cccccc; }
 """
 
 def generate_opf_fxl(title: str, uid: str, pages: List[dict],
@@ -530,9 +749,28 @@ def generate_fxl_page_xhtml(img_filename: str, width: int, height: int) -> str:
 </body>
 </html>"""
 
-def generate_opf_reflowable(title: str, author: str, uid: str, manifest_items: List[str], spine_items: List[str], language: str = 'es') -> str:
+def generate_opf_reflowable(title: str, author: str, uid: str, manifest_items: List[str],
+                             spine_items: List[str], language: str = 'es',
+                             cover_id: Optional[str] = None) -> str:
+    """Genera content.opf para EPUB reflowable (texto). Soporta portada opcional."""
     author_tag = f"<dc:creator>{xml_escape(author)}</dc:creator>" if author else ""
-    return f'<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">{xml_escape(uid)}</dc:identifier><dc:title>{xml_escape(title)}</dc:title>{author_tag}<dc:language>{xml_escape(language)}</dc:language></metadata><manifest>{"".join(manifest_items)}</manifest><spine>{"".join(spine_items)}</spine></package>'
+    cover_meta = f'<meta name="cover" content="{cover_id}"/>' if cover_id else ""
+    modified_tag = '<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>'
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
+        f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        f'<dc:identifier id="uid">{xml_escape(uid)}</dc:identifier>'
+        f'<dc:title>{xml_escape(title)}</dc:title>'
+        f'{author_tag}'
+        f'<dc:language>{xml_escape(language)}</dc:language>'
+        f'{modified_tag}'
+        f'{cover_meta}'
+        f'</metadata>'
+        f'<manifest>{"".join(manifest_items)}</manifest>'
+        f'<spine>{"".join(spine_items)}</spine>'
+        f'</package>'
+    )
 
 def generate_nav_reflowable(title: str, chapters: List[dict]) -> str:
     lis = "".join([f'<li><a href="chapter_{i+1:03d}.xhtml">{xml_escape(ch["title"])}</a></li>' for i, ch in enumerate(chapters)])
@@ -540,7 +778,12 @@ def generate_nav_reflowable(title: str, chapters: List[dict]) -> str:
 
 def generate_chapter_xhtml(title: str, content_html: List[str]) -> str:
     body = "".join(content_html)
-    return f'<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>{xml_escape(title)}</title><link rel="stylesheet" type="text/css" href="estilos.css"/></head><body><h1>{xml_escape(title)}</h1>{body}</body></html>'
+    # Si el cuerpo ya contiene su propia estructura de encabezado (ej. portadilla, legal o dedicatoria), no duplicar h1
+    if body.strip().startswith(('<div class="portadilla"', '<div class="pagina-legal"', '<div class="dedicatoria-box"', '<h1')):
+        header_h1 = ""
+    else:
+        header_h1 = f"<h1>{xml_escape(title)}</h1>"
+    return f'<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>{xml_escape(title)}</title><link rel="stylesheet" type="text/css" href="estilos.css"/></head><body>{header_h1}{body}</body></html>'
 
 def pack_epub(source_dir: Path, epub_path: Path):
     with zipfile.ZipFile(epub_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as zf:

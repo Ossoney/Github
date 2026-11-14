@@ -88,6 +88,8 @@ def main():
     parser.add_argument("--direction", choices=["ltr", "rtl"], default="ltr", help="Dirección de lectura: ltr u rtl")
     parser.add_argument("--remove-blank", action="store_true", default=True, help="Eliminar páginas en blanco o en negro (activado por defecto)")
     parser.add_argument("--no-remove-blank", dest="remove_blank", action="store_false", help="No eliminar páginas en blanco o en negro")
+    parser.add_argument("--allow-increase", action="store_true", default=False, help="Permitir aumento de tamaño y traslado a ORIGINAL/")
+    parser.add_argument("--no-allow-increase", dest="allow_increase", action="store_false", help="Bloquear traslado si el archivo aumenta de tamaño")
     parser.add_argument("--dry-run", action="store_true", help="Modo simulación sin escribir cambios en disco")
 
     args = parser.parse_args()
@@ -115,7 +117,7 @@ def main():
             app = PDFtoEPUB.PDFtoEPUBApp(
                 PDFtoEPUB.TEXTS[lang], folder=folder, profile=args.profile, dry_run=args.dry_run,
                 subfolders=args.subfolders, split_double=args.split_double, reading_dir=args.direction,
-                remove_blank=args.remove_blank
+                remove_blank=args.remove_blank, allow_increase=args.allow_increase
             )
             app.run_conversion()
     else:

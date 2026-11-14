@@ -1,9 +1,13 @@
 import os
 import re
-import zipfile
 from pathlib import Path
 from collections import defaultdict
-from .utils import logger, print_banner
+from typing import Optional, Tuple, Dict, Any, List, Set, Union
+
+from .utils import (
+    logger, print_banner, get_epub_metadata_cached,
+    EXCLUDED_DIRS, find_epub_files, load_config
+)
 
 # =========================================================
 # MÓDULO DE ESTADÍSTICAS DE BIBLIOTECA
@@ -12,9 +16,10 @@ from .utils import logger, print_banner
 class StatsModule:
     def __init__(self):
         self.lang_pattern = re.compile(r'[\[\(][a-zA-Z]{2,3}[\]\)]')
-        self.name_pattern = re.compile(r".+, .+ \- .+\.epub")
+        # Acepta "Apellido, Nombre - Titulo.epub" y "VV.AA. - Titulo.epub"
+        self.name_pattern = re.compile(r"(?:.+, .+|VV\.AA\.) - .+\.epub", re.IGNORECASE)
 
-    def _bytes_to_human(self, b):
+    def _bytes_to_human(self, b: int) -> str:
         if b >= 1024**3:
             return f"{b / 1024**3:.2f} GB"
         elif b >= 1024**2:
@@ -23,56 +28,47 @@ class StatsModule:
             return f"{b / 1024:.2f} KB"
         return f"{b} B"
 
-    def _get_epub_author(self, filename):
+    def _get_epub_author(self, filename: str) -> Optional[str]:
         """Extrae el autor del nombre del archivo si sigue el formato estándar."""
         match = re.match(r"^(.*?)\s*-\s*(.*?)\.epub$", filename, re.IGNORECASE)
         if match:
             return match.group(1).strip()
         return None
 
-    def _check_has_metadata(self, epub_path):
+    def _check_has_metadata(self, epub_path: Union[str, Path]) -> bool:
         """Comprueba si un EPUB tiene metadatos DC de título y autor."""
-        from .utils import get_epub_metadata_fast
-        title, author = get_epub_metadata_fast(epub_path)
+        title, author = get_epub_metadata_cached(epub_path)
         return bool(title and author)
 
-    def run(self, folder_path, check_metadata_limit=50):
+    def run(self, folder_path: Union[str, Path], check_metadata_limit: int = 50, recursive: Optional[bool] = None) -> None:
         """
         Genera un informe completo de la biblioteca sin modificar ningún archivo.
-        check_metadata_limit: máximo de EPUBs para los que se comprueba metadatos DC
-                              (operación costosa, limitar para grandes bibliotecas).
         """
+        cfg = load_config()
+        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
         folder = Path(folder_path)
         print_banner("ESTADÍSTICAS DE BIBLIOTECA")
 
-        # --- Recolección de datos ---
+        files_list = find_epub_files(folder, recursive=is_rec)
         epubs = []
-        for root, dirs, files in os.walk(folder):
-            # Excluir carpetas de trabajo del propio programa
-            dirs[:] = [d for d in dirs if d not in
-                       ('ORIGINAL', 'DOUBT', '_BORRADOS_IDIOMA', 'POSIBLES_DUPLICADOS', '_PORTADAS')]
-            for filename in files:
-                if filename.lower().endswith('.epub'):
-                    full_path = Path(root) / filename
-                    try:
-                        size = full_path.stat().st_size
-                    except OSError:
-                        size = 0
-                    epubs.append({'path': full_path, 'name': filename, 'size': size})
+        for full_path in files_list:
+            try:
+                size = full_path.stat().st_size
+            except OSError:
+                size = 0
+            epubs.append({'path': full_path, 'name': full_path.name, 'size': size})
 
         total = len(epubs)
         if total == 0:
             print("No se encontraron archivos EPUB en la carpeta.")
             return
 
-        # --- Tamaños ---
         total_size = sum(e['size'] for e in epubs)
         avg_size = total_size / total
         largest = max(epubs, key=lambda x: x['size'])
         smallest = min(epubs, key=lambda x: x['size'])
 
-        # --- Nombres y autores ---
-        authors = set()
+        authors: Set[str] = set()
         bad_names = 0
         lang_tagged = 0
 
@@ -85,7 +81,6 @@ class StatsModule:
             if author:
                 authors.add(author.lower())
 
-        # --- Metadatos DC (muestra limitada) ---
         sample = epubs[:check_metadata_limit]
         no_metadata_count = 0
         for e in sample:
@@ -95,18 +90,17 @@ class StatsModule:
         no_meta_pct = (no_metadata_count / len(sample) * 100) if sample else 0
         no_meta_estimated = int(total * (no_metadata_count / len(sample))) if sample else 0
 
-        # --- Distribución de tamaños ---
         small = sum(1 for e in epubs if e['size'] < 1 * 1024**2)       # < 1 MB
         medium = sum(1 for e in epubs if 1 * 1024**2 <= e['size'] < 10 * 1024**2)  # 1-10 MB
         large = sum(1 for e in epubs if e['size'] >= 10 * 1024**2)      # > 10 MB
 
-        # --- Imprimir informe ---
         w = 48
         sep = "-" * w
         print(f"{'ARCHIVOS':}")
         print(sep)
         print(f"  Total EPUBs encontrados:     {total}")
-        print(f"  En subcarpetas:              {sum(1 for e in epubs if e['path'].parent != folder)}")
+        subfolder_count = sum(1 for e in epubs if e['path'].parent != folder)
+        print(f"  En subcarpetas:              {subfolder_count}")
         print()
         print(f"{'TAMAÑO':}")
         print(sep)
@@ -128,7 +122,7 @@ class StatsModule:
         print(f"  Con nombre incorrecto:        {bad_names} ({bad_names/total*100:.1f}%)")
         print(f"  Con etiqueta de idioma:       {lang_tagged} ({lang_tagged/total*100:.1f}%)")
         print()
-        print(f"{'METADATOS DC (muestra de {len(sample)} libros)':}")
+        print(f"{'METADATOS DC (muestra de ' + str(len(sample)) + ' libros)':}")
         print(sep)
         print(f"  Sin metadatos completos:     {no_metadata_count}/{len(sample)} ({no_meta_pct:.1f}%)")
         print(f"  Estimado total sin metadatos: ~{no_meta_estimated}")

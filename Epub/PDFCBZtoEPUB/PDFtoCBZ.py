@@ -25,6 +25,11 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 import fitz  # PyMuPDF
+if hasattr(fitz, 'TOOLS'):
+    if hasattr(fitz.TOOLS, 'mupdf_display_errors'):
+        fitz.TOOLS.mupdf_display_errors(False)
+    if hasattr(fitz.TOOLS, 'mupdf_display_warnings'):
+        fitz.TOOLS.mupdf_display_warnings(False)
 import numpy as np
 from PIL import Image, ImageEnhance
 

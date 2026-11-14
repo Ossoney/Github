@@ -1,0 +1,8 @@
+{
+  "quality_compression": 75,
+  "max_image_width": 1000,
+  "umbral_similitud": 0.85,
+  "recursive_scan": false,
+  "diagnostics_cache_ttl": 30,
+  "enable_metadata_cache": true
+}

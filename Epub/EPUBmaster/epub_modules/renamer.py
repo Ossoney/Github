@@ -1,9 +1,17 @@
 import os
 import re
 import shutil
+import unicodedata
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
-from .utils import logger, ask_yes_no, COMMON_TEXTS, get_epub_metadata_fast, update_epub_author_metadata
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from difflib import SequenceMatcher
+from typing import Optional, Tuple, Dict, Any, List, Union
+
+from .utils import (
+    logger, ask_yes_no, COMMON_TEXTS,
+    get_epub_metadata_cached, update_epub_author_metadata,
+    metadata_cache, find_epub_files, print_progress, load_config
+)
 
 # =========================================================
 # CONFIGURACIÓN
@@ -20,9 +28,9 @@ class RenamerModule:
     def __init__(self):
         pass
 
-    def _get_metadata(self, epub_path):
-        # 1. Extracción ultrarrápida (ZIP + OPF directo)
-        title, author = get_epub_metadata_fast(epub_path)
+    def _get_metadata(self, epub_path: Union[str, Path]) -> Tuple[Optional[str], Optional[str]]:
+        # 1. Extracción con caché persistente y fallback ZIP + OPF directo
+        title, author = get_epub_metadata_cached(epub_path)
         if title or author:
             return (title or "").strip(), (author or "").strip()
 
@@ -36,23 +44,21 @@ class RenamerModule:
                 title = book.get_metadata('DC', 'title')[0][0]
             if book.get_metadata('DC', 'creator'):
                 author = book.get_metadata('DC', 'creator')[0][0]
+            if title or author:
+                metadata_cache.set(epub_path, title, author)
             return title.strip(), author.strip()
         except Exception:
             return None, None
 
-    def _clean_filename(self, nombre):
+    def _clean_filename(self, nombre: str) -> str:
         """Elimina caracteres inválidos para nombres de archivo y normaliza espacios."""
-        # Reemplazar caracteres problemáticos por espacio en lugar de eliminarlos
-        # para evitar juntar palabras (ej: Pérez-Reverte -> Pérez Reverte)
         nombre = re.sub(r'[\\/:"*?<>|_\-]+', ' ', nombre)
-        # Colapsar múltiples espacios en uno solo y limpiar extremos
         return ' '.join(nombre.split()).strip()
 
-    def _is_various_authors(self, name):
+    def _is_various_authors(self, name: Optional[str]) -> bool:
         """Detecta si el autor representa una obra colectiva / varios autores."""
         if not name:
             return False
-        import unicodedata
         norm = unicodedata.normalize('NFKD', name).encode('ASCII', 'ignore').decode('utf-8').lower()
         norm = re.sub(r'[^a-z0-9]', '', norm)
         patterns = {
@@ -62,7 +68,7 @@ class RenamerModule:
         }
         return norm in patterns
 
-    def _invert_name(self, name):
+    def _invert_name(self, name: str) -> str:
         """Convierte 'Nombre Apellido' en 'Apellido, Nombre', respetando si ya tiene coma o si es VV.AA."""
         if not name:
             return name
@@ -75,26 +81,19 @@ class RenamerModule:
             return f"{parts[-1]}, {' '.join(parts[:-1])}"
         return name
 
-    def _deduplicate_extras(self, extras_string, existing_text=""):
+    def _deduplicate_extras(self, extras_string: str, existing_text: str = "") -> str:
         """Deduplica etiquetas y evita las que ya estén en el texto base."""
         if not extras_string:
             return extras_string
-            
-        import unicodedata
-        from difflib import SequenceMatcher
-        
-        # Normalizar texto existente para comparación
+
         norm_existing = unicodedata.normalize('NFKD', existing_text.lower()).encode('ASCII', 'ignore').decode('utf-8')
-        
         tags = re.findall(r"[\[\(].*?[\]\)]", extras_string)
         unique_tags = []
         seen_normalized = []
-        
+
         for tag in tags:
             norm = unicodedata.normalize('NFKD', tag.lower()).encode('ASCII', 'ignore').decode('utf-8')
-            
-            # Si la etiqueta ya está contenida en el título/autor base, la saltamos
-            if norm in norm_existing or SequenceMatcher(None, norm, norm_existing).ratio() > 0.8:
+            if norm in norm_existing:
                 continue
 
             is_dupe = False
@@ -105,10 +104,10 @@ class RenamerModule:
             if not is_dupe:
                 unique_tags.append(tag)
                 seen_normalized.append(norm)
-                
+
         return " ".join(unique_tags)
 
-    def _extract_extras(self, original_stem):
+    def _extract_extras(self, original_stem: str) -> Tuple[str, str, str]:
         """
         Extrae las etiquetas extra ([v2], [Calibre], etc.) del nombre original,
         separando las que están a la izquierda y a la derecha del texto base.
@@ -127,20 +126,16 @@ class RenamerModule:
         if right_match:
             extras_der = " ".join(re.findall(r"[\[\(].*?[\]\)]", right_match.group(1))).strip()
 
-        extras_izq = self._deduplicate_extras(extras_izq)
-        extras_der = self._deduplicate_extras(extras_der)
-
         return base, extras_izq, extras_der
 
-    def _construct_new_name(self, author, title, original_stem):
+    def _construct_new_name(self, author: Optional[str], title: Optional[str], original_stem: str) -> Optional[str]:
         """Construye el nombre: [extras_izq] Apellido, Nombre - Titulo [extras_der].epub"""
         if not author or not title:
             return None
 
         base_metadata = f"{author} {title}"
         _, extras_izq, extras_der = self._extract_extras(original_stem)
-        
-        # Deduplicar extras usando el contenido de los metadatos como base
+
         extras_izq = self._deduplicate_extras(extras_izq, base_metadata)
         extras_der = self._deduplicate_extras(extras_der, base_metadata)
 
@@ -155,72 +150,76 @@ class RenamerModule:
 
         return new_name + ".epub"
 
-    def analyze(self, folder_path, limit=100):
+    def analyze(self, folder_path: Union[str, Path], limit: Optional[int] = None, recursive: Optional[bool] = None) -> Dict[str, Any]:
         """
         Analiza la carpeta y cuenta cuántos archivos necesitan renombrado.
         Retorna: dict con estadísticas
         """
-        folder = Path(folder_path)
-        epubs = list(folder.glob("*.epub"))
+        cfg = load_config()
+        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
+        epubs = find_epub_files(folder_path, recursive=is_rec)
         total = len(epubs)
         needs_rename = 0
-        
-        # Patrón esperado: "Apellido, Nombre - Titulo.epub"
-        pattern = re.compile(r".+, .+ \- .+\.epub")
-        
-        checked = 0
-        for f in epubs:
-            if checked >= limit: break
+
+        pattern = re.compile(r"(?:.+, .+|VV\.AA\.) - .+\.epub", re.IGNORECASE)
+
+        items_to_check = epubs if limit is None else epubs[:limit]
+        for f in items_to_check:
             if not pattern.match(f.name):
                 needs_rename += 1
-            checked += 1
-            
-        # Extrapolar si hay más del límite
-        if checked < total and checked > 0:
-            ratio = needs_rename / checked
+
+        if limit and limit < total:
+            ratio = needs_rename / limit if limit > 0 else 0
             estimated_needs_rename = int(total * ratio)
+            desc = f"archivos con nombre incorrecto (muestra de {limit})"
         else:
             estimated_needs_rename = needs_rename
+            desc = "archivos con nombre incorrecto"
 
         return {
             "total_files": total,
             "needs_action": estimated_needs_rename,
-            "description": "archivos con nombre incorrecto (estimado)"
+            "description": desc
         }
 
-    def run(self, folder_path, dry_run=False):
+    def run(self, folder_path: Union[str, Path], dry_run: bool = False, recursive: Optional[bool] = None) -> None:
+        cfg = load_config()
+        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
         folder = Path(folder_path)
         original_path = folder / CARPETA_ORIGINAL
         doubt_path = folder / CARPETA_DOUBT
 
         if dry_run:
             print("\n[SIMULACIÓN] Modo Dry-Run activo. No se moverá ningún archivo.\n")
-        else:
-            original_path.mkdir(exist_ok=True)
-            doubt_path.mkdir(exist_ok=True)
 
-        epubs = list(folder.glob("*.epub"))
+        epubs = find_epub_files(folder, recursive=is_rec)
         if not epubs:
             logger.log("No EPUBs found.")
             print("No se encontraron archivos EPUB en la carpeta.")
             return
 
-        logger.log(f"Iniciando renombrado de {len(epubs)} archivos...")
-        print(f"Procesando {len(epubs)} archivos...")
+        rec_str = " (recursivo)" if is_rec else ""
+        logger.log(f"Iniciando renombrado de {len(epubs)} archivos{rec_str}...")
+        print(f"Extrayendo metadatos de {len(epubs)} archivos con caché...")
 
-        # Función auxiliar para resolver metadatos y nuevo nombre de cada archivo
-        def _process_one(f):
+        def _process_one(f: Path):
             try:
                 title, author = self._get_metadata(f)
 
-                # Fallback: intentar extraer autor y título del propio nombre del archivo
                 name_author = ""
                 name_title = ""
                 base, _, _ = self._extract_extras(f.stem)
                 if " - " in base:
                     parts = base.split(" - ", 1)
-                    name_author = parts[0].strip()
-                    name_title = parts[1].strip()
+                    part_a = parts[0].strip()
+                    part_b = parts[1].strip()
+                    # Heurística para detectar Título - Autor en nombres de archivo
+                    if (',' in part_b and ',' not in part_a) or self._is_various_authors(part_b):
+                        name_author = part_b
+                        name_title = part_a
+                    else:
+                        name_author = part_a
+                        name_title = part_b
 
                 if not title or not author:
                     author = author or name_author
@@ -242,195 +241,156 @@ class RenamerModule:
             except Exception as e:
                 return (f, None, False, e)
 
-        # Paralelizar extracción de metadatos con ThreadPoolExecutor
         workers = min(16, (os.cpu_count() or 4) * 2)
         with ThreadPoolExecutor(max_workers=workers) as executor:
             items = list(executor.map(_process_one, epubs))
 
+        metadata_cache.save()
+
         count_ok = 0
         count_doubt = 0
         count_err = 0
-        count_vvaa_meta = 0
+        vvaa_to_update: List[Path] = []
 
-        for f, new_name, is_various, err in items:
+        total_items = len(items)
+        print(f"Aplicando renombrado y copias de seguridad...")
+
+        for idx, (f, new_name, is_various, err) in enumerate(items, 1):
+            if idx % 50 == 0 or idx == total_items:
+                print_progress(idx, total_items, prefix="Progreso:", suffix=f"{count_ok} ren")
+
             if err:
                 logger.log(f"Error processing {f.name}: {err}")
-                print(f"  [Error] {f.name}: {err}")
+                print(f"\n  [Error] {f.name}: {err}")
                 count_err += 1
                 continue
 
             try:
                 if new_name:
-                    dest = folder / new_name
+                    parent_dir = f.parent
+                    dest = parent_dir / new_name
                     target_file = f
 
                     if new_name == f.name:
                         if is_various:
                             if dry_run:
-                                print(f"  [SIMULACIÓN] Nombre ya correcto ('{f.name}'). Se actualizarían metadatos OPF a 'VV.AA.'")
+                                logger.log(f"Simulacion: ya correcto, actualizar OPF a VV.AA.: {f.name}")
                             else:
-                                if update_epub_author_metadata(f, "VV.AA."):
-                                    count_vvaa_meta += 1
-                                    logger.log(f"[VV.AA.] Metadatos OPF actualizados a 'VV.AA.' en {f.name}")
+                                vvaa_to_update.append(f)
                         else:
-                            if dry_run:
-                                print(f"  [SIMULACIÓN] Ya está correcto: '{f.name}'")
-                            logger.log(f"Already correct: {f.name}")
+                            logger.file_only(f"Already correct: {f.name}")
                     else:
                         if dry_run:
                             vvaa_note = " y actualizar metadatos OPF a 'VV.AA.'" if is_various else ""
-                            print(f"  [SIMULACIÓN] Renombrar: '{f.name}' → '{new_name}' (y guardar original en {CARPETA_ORIGINAL}/){vvaa_note}")
+                            print(f"\n  [SIMULACIÓN] Renombrar: '{f.name}' → '{new_name}' (backup en {CARPETA_ORIGINAL}/){vvaa_note}")
                         else:
                             # 1. Copiar el original a la carpeta ORIGINAL/
+                            original_path.mkdir(exist_ok=True)
                             backup_dest = original_path / f.name
-                            shutil.copy2(str(f), str(backup_dest))
-                            # 2. Renombrar el archivo en la carpeta principal
+                            if not backup_dest.exists():
+                                shutil.copy2(str(f), str(backup_dest))
+                            # 2. Renombrar el archivo
                             f.rename(dest)
                             target_file = dest
-                            logger.log(f"Renamed: {f.name} -> {new_name} (Backup in {CARPETA_ORIGINAL}/)")
+                            logger.file_only(f"Renamed: {f.name} -> {new_name} (Backup in {CARPETA_ORIGINAL}/)")
 
-                            # 3. Si es de varios autores, actualizar también su OPF interno
                             if is_various:
-                                if update_epub_author_metadata(target_file, "VV.AA."):
-                                    count_vvaa_meta += 1
-                                    logger.log(f"[VV.AA.] Metadatos OPF actualizados a 'VV.AA.' en {target_file.name}")
+                                vvaa_to_update.append(target_file)
                         count_ok += 1
                 else:
                     dest = doubt_path / f.name
                     if dry_run:
-                        print(f"  [SIMULACIÓN] Sin metadatos -> DOUBT: '{f.name}'")
+                        print(f"\n  [SIMULACIÓN] Sin metadatos -> DOUBT: '{f.name}'")
                     else:
+                        doubt_path.mkdir(exist_ok=True)
                         shutil.move(str(f), str(dest))
-                        logger.log(f"Doubt (No metadata): {f.name}")
+                        logger.file_only(f"Doubt (No metadata): {f.name}")
                     count_doubt += 1
             except Exception as e:
                 logger.log(f"Error processing {f.name}: {e}")
-                print(f"  [Error] {f.name}: {e}")
+                print(f"\n  [Error] {f.name}: {e}")
                 count_err += 1
-        
-        vvaa_msg = f", {count_vvaa_meta} libros actualizados con metadatos 'VV.AA.'" if count_vvaa_meta > 0 else ""
+
+        # Paralelización de actualización de metadatos OPF a VV.AA.
+        count_vvaa_meta = 0
+        if vvaa_to_update and not dry_run:
+            print(f"\nActualizando metadatos OPF a 'VV.AA.' en {len(vvaa_to_update)} libros (en paralelo)...")
+            workers_opf = min(16, (os.cpu_count() or 4) * 2)
+            with ThreadPoolExecutor(max_workers=workers_opf) as executor:
+                futures = {executor.submit(update_epub_author_metadata, book, "VV.AA."): book for book in vvaa_to_update}
+                done_count = 0
+                for fut in as_completed(futures):
+                    done_count += 1
+                    print_progress(done_count, len(vvaa_to_update), prefix="OPF VV.AA.:")
+                    if fut.result():
+                        count_vvaa_meta += 1
+
+            metadata_cache.save()
+
+        vvaa_msg = f", {count_vvaa_meta} libros actualizados internamente a 'VV.AA.'" if count_vvaa_meta > 0 else ""
         if dry_run:
             print(f"\n[SIMULACIÓN] Resultado: {count_ok} se renombrarían, {count_doubt} irían a DOUBT, {count_err} errores.")
         else:
-            print(f"\nFinalizado. {count_ok} renombrados en la carpeta principal (originales en '{CARPETA_ORIGINAL}/'){vvaa_msg}, {count_doubt} movidos a DOUBT, {count_err} errores.")
+            print(f"\nFinalizado. {count_ok} renombrados (originales en '{CARPETA_ORIGINAL}/'){vvaa_msg}, {count_doubt} a DOUBT, {count_err} errores.")
 
-    def run_various_authors(self, folder_path, dry_run=False):
+    def restore_originals(self, folder_path: Union[str, Path], dry_run: bool = False) -> None:
         """
-        Opción específica para detectar libros de varios autores (en nombre o metadatos),
-        estandarizar su nombre a 'VV.AA. - Título.epub' y actualizar sus metadatos internos (content.opf) a 'VV.AA.'.
+        Restaura los archivos originales respaldados en la carpeta ORIGINAL/ a la carpeta principal,
+        deshaciendo los cambios de renombrado.
         """
         folder = Path(folder_path)
         original_path = folder / CARPETA_ORIGINAL
 
-        if dry_run:
-            print("\n[SIMULACIÓN] Modo Dry-Run activo. No se modificará ningún archivo.\n")
-        else:
-            original_path.mkdir(exist_ok=True)
-
-        epubs = list(folder.glob("*.epub"))
-        if not epubs:
-            logger.log("No EPUBs found.")
-            print("No se encontraron archivos EPUB en la carpeta.")
+        if not original_path.exists():
+            print(f"No existe la carpeta de respaldo '{CARPETA_ORIGINAL}/' en {folder}.")
             return
 
-        print(f"Escaneando {len(epubs)} archivos buscando libros de varios autores...")
-
-        def _check_various(f):
-            try:
-                title, author = self._get_metadata(f)
-
-                # Fallback desde nombre de archivo
-                name_author = ""
-                name_title = ""
-                base, _, _ = self._extract_extras(f.stem)
-                if " - " in base:
-                    parts = base.split(" - ", 1)
-                    name_author = parts[0].strip()
-                    name_title = parts[1].strip()
-
-                is_various = (
-                    self._is_various_authors(author) or
-                    self._is_various_authors(name_author) or
-                    self._is_various_authors(f.stem)
-                )
-
-                if not is_various:
-                    return None
-
-                # Resolver título
-                final_title = title or name_title or base
-                # Construir nuevo nombre garantizando autor 'VV.AA.'
-                new_name = self._construct_new_name("VV.AA.", final_title, f.stem)
-                return (f, new_name, author)
-            except Exception as e:
-                return (f, None, e)
-
-        workers = min(16, (os.cpu_count() or 4) * 2)
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            results = list(executor.map(_check_various, epubs))
-
-        candidates = [r for r in results if r is not None]
-
-        if not candidates:
-            print("No se encontraron libros de varios autores que requieran procesamiento.")
+        backups = [f for f in original_path.glob("*.epub") if f.is_file()]
+        if not backups:
+            print(f"La carpeta '{CARPETA_ORIGINAL}/' está vacía. No hay archivos para restaurar.")
             return
 
-        print(f"\nDetectados {len(candidates)} libros de autoría colectiva / varios autores.")
-        count_renamed = 0
-        count_meta_updated = 0
-        count_already_ok = 0
-        count_err = 0
-
-        for item in candidates:
-            f, new_name, current_author = item
-            if isinstance(current_author, Exception):
-                logger.log(f"Error analizando {f.name}: {current_author}")
-                count_err += 1
-                continue
-
-            try:
-                dest = folder / new_name if new_name else f
-                target_file = f
-
-                if dry_run:
-                    if new_name and new_name != f.name:
-                        print(f"  [SIMULACIÓN] Renombrar: '{f.name}' → '{new_name}' y actualizar metadatos OPF a 'VV.AA.'")
-                        count_renamed += 1
-                    else:
-                        print(f"  [SIMULACIÓN] Nombre ya correcto ('{f.name}'). Se actualizarían metadatos OPF a 'VV.AA.'")
-                        count_already_ok += 1
-                    continue
-
-                # 1. Copia de respaldo si el nombre va a cambiar o si se van a tocar metadatos
-                backup_dest = original_path / f.name
-                if not backup_dest.exists():
-                    shutil.copy2(str(f), str(backup_dest))
-
-                # 2. Renombrar archivo si es necesario
-                if new_name and new_name != f.name:
-                    f.rename(dest)
-                    target_file = dest
-                    count_renamed += 1
-                    logger.log(f"[VV.AA.] Renombrado: {f.name} -> {new_name}")
-                else:
-                    count_already_ok += 1
-
-                # 3. Actualizar metadatos internos del EPUB a 'VV.AA.'
-                meta_ok = update_epub_author_metadata(target_file, "VV.AA.")
-                if meta_ok:
-                    count_meta_updated += 1
-                    logger.log(f"[VV.AA.] Metadatos OPF actualizados a 'VV.AA.' en {target_file.name}")
-                else:
-                    logger.log(f"[VV.AA.] Aviso: no se pudieron actualizar metadatos OPF en {target_file.name}")
-
-            except Exception as e:
-                logger.log(f"Error procesando {f.name}: {e}")
-                print(f"  [Error] {f.name}: {e}")
-                count_err += 1
-
+        print(f"\nSe encontraron {len(backups)} libros en '{CARPETA_ORIGINAL}/'.")
         if dry_run:
-            print(f"\n[SIMULACIÓN] Resultado: {count_renamed} se renombrarían, {count_already_ok} ya tenían nombre correcto, {count_err} errores.")
-        else:
-            print(f"\nFinalizado: {count_renamed} renombrados a 'VV.AA.', {count_meta_updated} libros actualizados internamente en su OPF.")
-            if count_err > 0:
-                print(f"Errores encontrados: {count_err}.")
+            print(f"[SIMULACIÓN] Modo Dry-Run activo. Se restaurarían {len(backups)} archivos a {folder}.\n")
+            for b in backups[:10]:
+                print(f"  - Restauraría: {b.name}")
+            if len(backups) > 10:
+                print(f"  ... y {len(backups)-10} más.")
+            return
+
+        if not ask_yes_no(f"¿Deseas restaurar los {len(backups)} archivos originales y sobreescribir los renombrados?"):
+            print("Operación de restauración cancelada.")
+            return
+
+        restored_count = 0
+        err_count = 0
+
+        for idx, b in enumerate(backups, 1):
+            dest = folder / b.name
+            try:
+                shutil.move(str(b), str(dest))
+                restored_count += 1
+                logger.log(f"Restored original: {b.name} -> {folder}")
+            except Exception as e:
+                err_count += 1
+                logger.log(f"Error restoring {b.name}: {e}")
+                print(f"  [Error restaurando] {b.name}: {e}")
+            if idx % 20 == 0 or idx == len(backups):
+                print_progress(idx, len(backups), prefix="Restaurando:")
+
+        print(f"\nRestauración completada: {restored_count} libros restaurados, {err_count} errores.")
+        remaining = list(original_path.glob("*.epub"))
+        if not remaining:
+            try:
+                original_path.rmdir()
+                print(f"Carpeta '{CARPETA_ORIGINAL}/' vaciada y eliminada.")
+            except Exception:
+                pass
+
+    def run_various_authors(self, folder_path: Union[str, Path], dry_run: bool = False) -> None:
+        """
+        [LEGACY / DEPRECATED] Esta función ya no se llama desde el menú principal.
+        La lógica de VV.AA. está integrada en run(). Se conserva por compatibilidad.
+        """
+        self.run(folder_path, dry_run=dry_run)
