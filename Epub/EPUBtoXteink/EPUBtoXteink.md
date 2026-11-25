@@ -3,7 +3,7 @@
 ## 📖 ¿Qué hace y para qué sirve?
 ``EPUBtoXteink.py`` es una potente utilidad de optimización creada para adaptar libros electrónicos (EPUBs) de gran tamaño o con mucho formato, para que sean perfectamente legibles en lectores de tinta electrónica (e-readers) con hardware muy limitado, como los modelos **Xteink X3** y **Xteink X4 / X4 Pro**.
 
-Los lectores de tinta electrónica de gama baja suelen congelarse, sufrir cuelgues por falta de RAM, o no mostrar bien las imágenes en color. Este programa soluciona todo eso al purgar el código innecesario, dividir los capítulos inmensos, y procesar todas las imágenes en el formato óptimo para cada dispositivo. Genera un nuevo archivo **``_X3.epub``**, **``_X4.epub``** o **``_X4p.epub``** (según el modelo elegido) sumamente ligero y estable, preservando siempre el original.
+Los lectores de tinta electrónica de gama baja suelen congelarse, sufrir cuelgues por falta de RAM, o no mostrar bien las imágenes en color. Este programa soluciona todo eso al purgar el código innecesario, dividir los capítulos inmensos, y procesar todas las imágenes en el formato óptimo para cada dispositivo. Genera un nuevo archivo **``_X3.epub``**, **``_X4.epub``** o **``_X4p.epub``** (según el modelo elegido) sumamente ligero y estable, trasladando automáticamente el archivo original a la subcarpeta **``ORIGINAL/``** y mostrando al final un resumen con el número de archivos tratados y la variación de tamaño.
 
 ### 📱 Perfiles de Dispositivo Soportados
 
@@ -73,5 +73,6 @@ pip install beautifulsoup4 Pillow lxml
 - **Procesamiento Multihilo**: Imágenes procesadas en paralelo con ``min(8, CPU cores)`` hilos.
 - **Prevención Anti-Crashes**: División iterativa de capítulos — ningún fragmento supera 300 KB sin importar el tamaño original.
 - **OPF y NCX coherentes**: Manifiesto y tabla de contenidos siempre sincronizados tras splitting y conversión de imágenes.
-- **Preservación del Original**: Siempre crea un fichero nuevo (``_XteinkX3.epub`` o ``_XteinkX4.epub``) sin tocar el original.
+- **Preservación y Orden de Originales**: Crea el archivo optimizado (``_X3.epub``, ``_X4.epub`` o ``_X4p.epub``) y traslada automáticamente el archivo original a la subcarpeta **``ORIGINAL/``** tras completar la conversión con éxito.
+- **Estadísticas Finales**: Al terminar cada lote o archivo, muestra un resumen claro con el total de archivos tratados, originales trasladados, peso original vs. optimizado, si los archivos se han aligerado o han aumentado de tamaño (en porcentaje y bytes), desglose por archivo y tiempo total.
 - **Bilingüe y Dry-Run**: Interfaz en español o inglés según el sistema. Modo simulación para verificar antes de aplicar.

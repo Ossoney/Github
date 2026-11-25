@@ -1,5 +1,8 @@
 import sys
 import os
+import shutil
+import time
+import warnings
 import zipfile
 import logging
 import locale
@@ -72,6 +75,11 @@ builtins.print = log_print
 # =========================================================
 try:
     from bs4 import BeautifulSoup
+    try:
+        from bs4 import XMLParsedAsHTMLWarning
+        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+    except ImportError:
+        pass
 except ImportError:
     print("Error: Install BeautifulSoup4 → pip install beautifulsoup4")
     sys.exit(1)
@@ -165,7 +173,7 @@ TEXTS = {
             "para lectores de tinta electrónica con hardware limitado (como el Xteink X3/X4).\n"
             "En resumen: convierte imágenes a escala de grises con dithering Floyd-Steinberg,\n"
             "elimina fuentes y CSS pesado, y divide capítulos gigantes para evitar cuelgues de RAM.\n"
-            "No te preocupes, los archivos originales se mantienen."
+            "Los archivos originales se conservan intactos en la carpeta ORIGINAL/."
         ),
         'PROMO_END': (
             "---------------------------------------------------------------\n"
@@ -224,15 +232,45 @@ TEXTS = {
         'IMG_SUCCESS':       "\n -> [ÉXITO] Imágenes optimizadas correctamente.",
 
         # Procesamiento
-        'INVALID_PATH':  "\nError: La ruta seleccionada no es válida.",
-        'NO_EPUBS':      "\nNo se encontraron archivos EPUB originales en esta carpeta.",
-        'FOUND_EPUBS':   "\n[INFO] Se encontraron {} libros. Arrancando motores...",
-        'SUCCESS_ALL':   "\n -> [ÉXITO TOTAL] Optimización terminada.",
-        'SIM_EPUB':      "[{}/{}] [SIMULACIÓN] Optimizaría usando Multihilo y Splitting: {}",
-        'PROCESSING':    "\n[{}/{}] Procesando: {}",
-        'SAVED_OK':      " -> [OK] Guardado: {}",
-        'PROC_ERROR':    " -> [ERROR] Falló el procesamiento de {}: {}",
-        'SPLIT_MSG':     "   [SPLIT] Capítulo dividido: {} → {}",
+        'INVALID_PATH':       "\nError: La ruta seleccionada no es válida.",
+        'NO_EPUBS':           "\nNo se encontraron archivos EPUB originales en esta carpeta.",
+        'FOUND_EPUBS':        "\n[INFO] Se encontraron {} libros. Arrancando motores...",
+        'SUCCESS_ALL':        "\n -> [ÉXITO TOTAL] Optimización terminada.",
+        'SIM_EPUB':           "[{}/{}] [SIMULACIÓN] Optimizaría usando Multihilo y Splitting: {}",
+        'SIM_IMG':            "[{}/{}] [SIMULACIÓN] Optimizaría imagen: {}",
+        'SIM_MOVE':           "   -> Trasladaría original a: ORIGINAL/{}",
+        'PROCESSING':         "\n[{}/{}] Procesando: {}",
+        'SAVED_OK':           " -> [OK] Guardado: {}",
+        'SAVED_OK_STATS':     " -> [OK] Guardado: {} ({} → {}, {})",
+        'MOVED_OK':           " -> [OK] Original trasladado a: ORIGINAL/{}",
+        'MOVE_ERROR':         " -> [AVISO] No se pudo trasladar el original: {}",
+        'PROC_ERROR':         " -> [ERROR] Falló el procesamiento de {}: {}",
+        'SPLIT_MSG':          "   [SPLIT] Capítulo dividido: {} → {}",
+
+        # Estadísticas finales
+        'SUMMARY_TITLE':           "RESUMEN DEL PROCESO",
+        'SUMMARY_SIM_TAG':         " [SIMULACIÓN]",
+        'SUMMARY_TREATED':         "Archivos tratados:",
+        'SUMMARY_ANALYZED':        "Archivos analizados:",
+        'SUMMARY_ERROR_SG':        "1 error",
+        'SUMMARY_ERROR_PL':        "{} errores",
+        'SUMMARY_SKIPPED_SG':      "1 omitido",
+        'SUMMARY_SKIPPED_PL':      "{} omitidos",
+        'SUMMARY_MOVED':           "Originales movidos:",
+        'SUMMARY_ORIG_SIZE':       "Peso original total:",
+        'SUMMARY_NEW_SIZE':        "Peso optimizado total:",
+        'SUMMARY_RESULT':          "Resultado de tamaño:",
+        'SUMMARY_LIGHTER':         "Se han aligerado un {:.1f}% ({} ahorrados)",
+        'SUMMARY_HEAVIER':         "Han aumentado un {:.1f}% (+{})",
+        'SUMMARY_SAME':            "Sin variación de tamaño (0 B)",
+        'SUMMARY_DETAIL':          "Detalle por archivo:",
+        'SUMMARY_DETAIL_LIGHT_SG': "1 más ligero",
+        'SUMMARY_DETAIL_LIGHT_PL': "{} más ligeros",
+        'SUMMARY_DETAIL_HEAVY_SG': "1 más pesado",
+        'SUMMARY_DETAIL_HEAVY_PL': "{} más pesados",
+        'SUMMARY_DETAIL_SAME':     "{} sin cambio",
+        'SUMMARY_TIME':            "Tiempo total:",
+        'SUMMARY_DRY_NOTE':        "Modo simulación activo: no se modificó ni trasladó ningún archivo.",
     },
     'en': {
         # HTML engine detection
@@ -245,7 +283,7 @@ TEXTS = {
             "for e-ink readers with limited hardware (such as the Xteink X3/X4).\n"
             "In short: converts images to grayscale with Floyd-Steinberg dithering,\n"
             "removes heavy fonts and CSS, and splits large chapters to prevent RAM crashes.\n"
-            "Don't worry, your original files are kept safe."
+            "Original files are kept safe in the ORIGINAL/ folder."
         ),
         'PROMO_END': (
             "---------------------------------------------------------------\n"
@@ -304,20 +342,50 @@ TEXTS = {
         'IMG_SUCCESS':       "\n -> [DONE] Images optimized successfully.",
 
         # Processing
-        'INVALID_PATH':  "\nError: The selected path is not valid.",
-        'NO_EPUBS':      "\nNo original EPUB files found in this folder.",
-        'FOUND_EPUBS':   "\n[INFO] Found {} books. Starting engines...",
-        'SUCCESS_ALL':   "\n -> [COMPLETE] Optimization finished.",
-        'SIM_EPUB':      "[{}/{}] [SIMULATION] Would optimize using Multithreading and Splitting: {}",
-        'PROCESSING':    "\n[{}/{}] Processing: {}",
-        'SAVED_OK':      " -> [OK] Saved: {}",
-        'PROC_ERROR':    " -> [ERROR] Failed to process {}: {}",
-        'SPLIT_MSG':     "   [SPLIT] Chapter split: {} → {}",
+        'INVALID_PATH':       "\nError: The selected path is not valid.",
+        'NO_EPUBS':           "\nNo original EPUB files found in this folder.",
+        'FOUND_EPUBS':        "\n[INFO] Found {} books. Starting engines...",
+        'SUCCESS_ALL':        "\n -> [COMPLETE] Optimization finished.",
+        'SIM_EPUB':           "[{}/{}] [SIMULATION] Would optimize using Multithreading and Splitting: {}",
+        'SIM_IMG':            "[{}/{}] [SIMULATION] Would optimize image: {}",
+        'SIM_MOVE':           "   -> Would move original to: ORIGINAL/{}",
+        'PROCESSING':         "\n[{}/{}] Processing: {}",
+        'SAVED_OK':           " -> [OK] Saved: {}",
+        'SAVED_OK_STATS':     " -> [OK] Saved: {} ({} → {}, {})",
+        'MOVED_OK':           " -> [OK] Original moved to: ORIGINAL/{}",
+        'MOVE_ERROR':         " -> [WARNING] Could not move original: {}",
+        'PROC_ERROR':         " -> [ERROR] Failed to process {}: {}",
+        'SPLIT_MSG':          "   [SPLIT] Chapter split: {} → {}",
+
+        # Final statistics
+        'SUMMARY_TITLE':           "PROCESS SUMMARY",
+        'SUMMARY_SIM_TAG':         " [SIMULATION]",
+        'SUMMARY_TREATED':         "Files processed:",
+        'SUMMARY_ANALYZED':        "Files analyzed:",
+        'SUMMARY_ERROR_SG':        "1 error",
+        'SUMMARY_ERROR_PL':        "{} errors",
+        'SUMMARY_SKIPPED_SG':      "1 skipped",
+        'SUMMARY_SKIPPED_PL':      "{} skipped",
+        'SUMMARY_MOVED':           "Originals moved:",
+        'SUMMARY_ORIG_SIZE':       "Total original size:",
+        'SUMMARY_NEW_SIZE':        "Total optimized size:",
+        'SUMMARY_RESULT':          "Size result:",
+        'SUMMARY_LIGHTER':         "Files got lighter by {:.1f}% ({} saved)",
+        'SUMMARY_HEAVIER':         "Files got heavier by {:.1f}% (+{})",
+        'SUMMARY_SAME':            "No size change (0 B)",
+        'SUMMARY_DETAIL':          "Per-file breakdown:",
+        'SUMMARY_DETAIL_LIGHT_SG': "1 lighter",
+        'SUMMARY_DETAIL_LIGHT_PL': "{} lighter",
+        'SUMMARY_DETAIL_HEAVY_SG': "1 heavier",
+        'SUMMARY_DETAIL_HEAVY_PL': "{} heavier",
+        'SUMMARY_DETAIL_SAME':     "{} unchanged",
+        'SUMMARY_TIME':            "Total time:",
+        'SUMMARY_DRY_NOTE':        "Simulation mode active: no files were modified or moved.",
     },
 }
 
 # =========================================================
-# HERRAMIENTAS DE ESTÉTICA
+# HERRAMIENTAS DE ESTÉTICA Y FORMATO
 # =========================================================
 
 def clear_screen():
@@ -331,6 +399,29 @@ def print_banner(text):
 def input_path(prompt):
     ruta = input(prompt).strip()
     return ruta.strip('"\'')
+
+def format_size(num_bytes: int) -> str:
+    """Formatea un tamaño en bytes de forma legible (B, KB, MB, GB)."""
+    abs_bytes = abs(num_bytes)
+    sign = "-" if num_bytes < 0 else ""
+    if abs_bytes < 1024:
+        return f"{sign}{abs_bytes} B"
+    elif abs_bytes < 1024 * 1024:
+        return f"{sign}{abs_bytes / 1024:.1f} KB"
+    elif abs_bytes < 1024 * 1024 * 1024:
+        return f"{sign}{abs_bytes / (1024 * 1024):.2f} MB"
+    else:
+        return f"{sign}{abs_bytes / (1024 * 1024 * 1024):.2f} GB"
+
+def format_duration(seconds: float) -> str:
+    """Formatea una duración en segundos de forma legible."""
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    mins, secs = divmod(int(seconds), 60)
+    if mins < 60:
+        return f"{mins}m {secs:02d}s"
+    hours, mins = divmod(mins, 60)
+    return f"{hours}h {mins:02d}m {secs:02d}s"
 
 # =========================================================
 # LÓGICA PRINCIPAL - OPTIMIZADOR
@@ -422,9 +513,9 @@ class XteinkOptimizerApp:
             img.thumbnail((self.max_width, self.max_height), Image.Resampling.LANCZOS)
 
             # 3. CORRECCIÓN CRÍTICA: aplanar canal Alpha antes de pasar a grises.
-            if img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info):
+            if img.mode in ('RGBA', 'LA', 'PA') or (img.mode == 'P' and 'transparency' in img.info):
                 background = Image.new('RGB', img.size, (255, 255, 255))
-                if img.mode == 'P':
+                if img.mode in ('P', 'PA'):
                     img = img.convert('RGBA')
                 background.paste(img, mask=img.split()[-1])  # Canal Alpha como máscara
                 img = background
@@ -438,7 +529,8 @@ class XteinkOptimizerApp:
                 self.cover_dimensions[Path(file_path).name] = img.size
             else:
                 # Resto de imágenes: Floyd-Steinberg a 4 grises nativos en BMP 24-bits
-                img = img.convert('L')
+                # NOTA: quantize(palette=...) requiere modo RGB en Pillow; convertimos L -> RGB antes.
+                img = img.convert('L').convert('RGB')
                 pal_img = create_4gray_palette_image()
                 img = img.quantize(palette=pal_img, dither=Image.Dither.FLOYDSTEINBERG)
                 img = img.convert('RGB')
@@ -873,16 +965,141 @@ class XteinkOptimizerApp:
                 logging.warning('[NAV ERROR] %s: %s', nav_path, e)
 
     # ----------------------------------------------------------
+    # ESTADÍSTICAS Y TRASLADO DE ORIGINALES
+    # ----------------------------------------------------------
+    @staticmethod
+    def _new_stats(total=0):
+        return {
+            'total':      total,
+            'processed':  0,
+            'analyzed':   0,
+            'skipped':    0,
+            'errors':     0,
+            'moved':      0,
+            'orig_bytes': 0,
+            'new_bytes':  0,
+            'lighter':    0,
+            'heavier':    0,
+            'unchanged':  0,
+            'elapsed':    0.0,
+        }
+
+    @staticmethod
+    def _record_size_stat(stats, orig_size, new_size):
+        stats['processed']  += 1
+        stats['orig_bytes'] += orig_size
+        stats['new_bytes']  += new_size
+        if new_size < orig_size:
+            stats['lighter'] += 1
+        elif new_size > orig_size:
+            stats['heavier'] += 1
+        else:
+            stats['unchanged'] += 1
+
+    @staticmethod
+    def _format_pct_delta(orig_size, new_size):
+        if orig_size <= 0:
+            return "0.0%"
+        pct = ((new_size - orig_size) / orig_size) * 100.0
+        if abs(pct) < 0.05:
+            return "0.0%"
+        return f"{pct:+.1f}%"
+
+    def _move_to_original(self, file_path: Path, stats=None):
+        """Traslada el archivo original procesado a la subcarpeta ORIGINAL/."""
+        T = self.T
+        if file_path.parent.name.upper() == 'ORIGINAL':
+            return
+        try:
+            dest_dir = file_path.parent / 'ORIGINAL'
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest_path = dest_dir / file_path.name
+            shutil.move(str(file_path), str(dest_path))
+            print(T['MOVED_OK'].format(file_path.name))
+            if stats is not None:
+                stats['moved'] += 1
+        except Exception as e:
+            logging.warning("[MOVE ERROR] %s: %s", file_path, e)
+            print(T['MOVE_ERROR'].format(e))
+
+    def _print_summary(self, stats):
+        """Muestra un resumen sencillo con el recuento de archivos y variación de tamaño."""
+        T = self.T
+        title = T['SUMMARY_TITLE'] + (T['SUMMARY_SIM_TAG'] if self.dry_run else "")
+        print()
+        print_banner(title)
+
+        if self.dry_run:
+            print(f" {T['SUMMARY_ANALYZED']:<24} {stats['analyzed']}")
+            print(f" {T['SUMMARY_ORIG_SIZE']:<24} {format_size(stats['orig_bytes'])}")
+            print(f" {T['SUMMARY_DRY_NOTE']}")
+            print("=" * 64)
+            return
+
+        extra_parts = []
+        if stats['errors'] > 0:
+            err_txt = T['SUMMARY_ERROR_SG'] if stats['errors'] == 1 else T['SUMMARY_ERROR_PL'].format(stats['errors'])
+            extra_parts.append(err_txt)
+        if stats['skipped'] > 0:
+            skip_txt = T['SUMMARY_SKIPPED_SG'] if stats['skipped'] == 1 else T['SUMMARY_SKIPPED_PL'].format(stats['skipped'])
+            extra_parts.append(skip_txt)
+        extra_str = f" ({', '.join(extra_parts)})" if extra_parts else f" ({T['SUMMARY_ERROR_PL'].format(0)})"
+
+        print(f" {T['SUMMARY_TREATED']:<24} {stats['processed']} / {stats['total']}{extra_str}")
+        if stats['moved'] > 0:
+            print(f" {T['SUMMARY_MOVED']:<24} {stats['moved']} -> ORIGINAL/")
+
+        if stats['processed'] > 0:
+            orig_b = stats['orig_bytes']
+            new_b  = stats['new_bytes']
+            diff_b = new_b - orig_b
+
+            print(f" {T['SUMMARY_ORIG_SIZE']:<24} {format_size(orig_b)}")
+            print(f" {T['SUMMARY_NEW_SIZE']:<24} {format_size(new_b)}")
+
+            if diff_b < 0:
+                pct = (abs(diff_b) / orig_b * 100.0) if orig_b > 0 else 0.0
+                result_str = T['SUMMARY_LIGHTER'].format(pct, format_size(abs(diff_b)))
+            elif diff_b > 0:
+                pct = (diff_b / orig_b * 100.0) if orig_b > 0 else 0.0
+                result_str = T['SUMMARY_HEAVIER'].format(pct, format_size(diff_b))
+            else:
+                result_str = T['SUMMARY_SAME']
+
+            print(f" {T['SUMMARY_RESULT']:<24} {result_str}")
+
+            if stats['processed'] > 1:
+                light_txt = (T['SUMMARY_DETAIL_LIGHT_SG'] if stats['lighter'] == 1
+                             else T['SUMMARY_DETAIL_LIGHT_PL'].format(stats['lighter']))
+                heavy_txt = (T['SUMMARY_DETAIL_HEAVY_SG'] if stats['heavier'] == 1
+                             else T['SUMMARY_DETAIL_HEAVY_PL'].format(stats['heavier']))
+                detail_parts = [light_txt, heavy_txt]
+                if stats['unchanged'] > 0:
+                    detail_parts.append(T['SUMMARY_DETAIL_SAME'].format(stats['unchanged']))
+                print(f" {T['SUMMARY_DETAIL']:<24} {' | '.join(detail_parts)}")
+
+        print(f" {T['SUMMARY_TIME']:<24} {format_duration(stats['elapsed'])}")
+        print("=" * 64)
+
+    # ----------------------------------------------------------
     # PIPELINE PRINCIPAL: 1 EPUB
     # ----------------------------------------------------------
-    def process_single_epub(self, epub, current=1, total=1):
+    def process_single_epub(self, epub, current=1, total=1, stats=None):
         """Orquesta la extracción, multiprocesamiento, split y reempaquetado de 1 epub."""
         T = self.T
+        orig_size = epub.stat().st_size if epub.exists() else 0
+
         if self.dry_run:
             print(T['SIM_EPUB'].format(current, total, epub.name))
+            if epub.parent.name.upper() != 'ORIGINAL':
+                print(T['SIM_MOVE'].format(epub.name))
+            if stats is not None:
+                stats['analyzed']   += 1
+                stats['orig_bytes'] += orig_size
             return
 
         print(T['PROCESSING'].format(current, total, epub.name))
+        self.cover_dimensions = {}
         opf_modifier_queue = []
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
@@ -973,10 +1190,22 @@ class XteinkOptimizerApp:
                             arcname   = os.path.relpath(file_path, temp_dir)
                             zf.write(file_path, arcname)
 
-                print(T['SAVED_OK'].format(out_name))
+                new_size = out_path.stat().st_size
+                delta_str = self._format_pct_delta(orig_size, new_size)
+                print(T['SAVED_OK_STATS'].format(
+                    out_name, format_size(orig_size), format_size(new_size), delta_str
+                ))
+
+                if stats is not None:
+                    self._record_size_stat(stats, orig_size, new_size)
+
+                # 6. Trasladar original a la carpeta ORIGINAL/
+                self._move_to_original(epub, stats)
 
             except Exception as e:
                 print(T['PROC_ERROR'].format(epub.name, e))
+                if stats is not None:
+                    stats['errors'] += 1
 
     # ----------------------------------------------------------
     # IMÁGENES: optimizador de fondos de pantalla
@@ -991,8 +1220,8 @@ class XteinkOptimizerApp:
           4. Convierte a escala de grises de 8 bits.
           5. Dithering Floyd-Steinberg cuantizado a los 4 grises nativos
              del panel E-Ink: #000000 / #555555 / #AAAAAA / #FFFFFF.
-          6. Guarda como BMP 24 bits RGB (sin CLUT) con sufijo _X3 / _X4 / _X4p.
-             No toca el fichero original.
+          6. Guarda como BMP 24 bits RGB (sin CLUT) con sufijo _X3 / _X4 / _X4p
+             y traslada el archivo original a la carpeta ORIGINAL/.
         """
         T = self.T
         if not folder_path:
@@ -1006,12 +1235,12 @@ class XteinkOptimizerApp:
         suffix = f"_{self.device_name}"
 
         image_exts = ('.jpg', '.jpeg', '.png', '.bmp', '.webp', '.gif')
-        images = [
+        images = sorted(
             f for f in path.iterdir()
             if f.is_file()
             and f.suffix.lower() in image_exts
             and not f.stem.endswith(('_X3', '_X4', '_X4p'))
-        ]
+        )
 
         if not images:
             print(T['NO_IMAGES'])
@@ -1019,16 +1248,30 @@ class XteinkOptimizerApp:
 
         print(T['FOUND_IMAGES'].format(len(images)))
 
+        stats = self._new_stats(total=len(images))
+        start_time = time.time()
+
         # Paleta de 4 grises nativos del panel E-Ink (igual que en _optimize_image)
         palette_img = create_4gray_palette_image()
 
-        for idx, img_path in enumerate(sorted(images), start=1):
+        for idx, img_path in enumerate(images, start=1):
+            orig_size = img_path.stat().st_size if img_path.exists() else 0
+
+            if self.dry_run:
+                print(T['SIM_IMG'].format(idx, len(images), img_path.name))
+                if img_path.parent.name.upper() != 'ORIGINAL':
+                    print(T['SIM_MOVE'].format(img_path.name))
+                stats['analyzed']   += 1
+                stats['orig_bytes'] += orig_size
+                continue
+
             try:
                 img = Image.open(img_path)
 
                 # 1. Descartar miniaturas decorativas
                 if img.width <= 15 or img.height <= 15:
                     img.close()
+                    stats['skipped'] += 1
                     print(f"[{idx}/{len(images)}]" + T['IMG_SKIPPED'].format(img_path.name))
                     continue
 
@@ -1036,9 +1279,9 @@ class XteinkOptimizerApp:
                 img.thumbnail((self.max_width, self.max_height), Image.Resampling.LANCZOS)
 
                 # 3. Aplanar canal Alpha sobre fondo blanco
-                if img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info):
+                if img.mode in ('RGBA', 'LA', 'PA') or (img.mode == 'P' and 'transparency' in img.info):
                     background = Image.new('RGB', img.size, (255, 255, 255))
-                    if img.mode == 'P':
+                    if img.mode in ('P', 'PA'):
                         img = img.convert('RGBA')
                     background.paste(img, mask=img.split()[-1])
                     img = background
@@ -1056,12 +1299,22 @@ class XteinkOptimizerApp:
                 img.convert('RGB').save(str(out_path))
                 img.close()
 
-                print(f"[{idx}/{len(images)}]" + T['IMG_SAVED_OK'].format(out_name))
+                new_size = out_path.stat().st_size
+                delta_str = self._format_pct_delta(orig_size, new_size)
+                print(f"[{idx}/{len(images)}]" + T['SAVED_OK_STATS'].format(
+                    out_name, format_size(orig_size), format_size(new_size), delta_str
+                ))
+
+                self._record_size_stat(stats, orig_size, new_size)
+                self._move_to_original(img_path, stats)
 
             except Exception as e:
+                stats['errors'] += 1
                 logging.warning("[WALLPAPER SKIP] %s: %s", img_path.name, e)
                 print(f"[{idx}/{len(images)}]" + T['IMG_ERROR'].format(img_path.name, e))
 
+        stats['elapsed'] = time.time() - start_time
+        self._print_summary(stats)
         print(T['IMG_SUCCESS'])
 
     def run_wallpaper_optimization(self):
@@ -1088,13 +1341,20 @@ class XteinkOptimizerApp:
         # Si el usuario seleccionó un único archivo .epub
         if path.is_file():
             if path.suffix.lower() == '.epub':
-                self.process_single_epub(path, current=1, total=1)
+                stats = self._new_stats(total=1)
+                start_time = time.time()
+                self.process_single_epub(path, current=1, total=1, stats=stats)
+                stats['elapsed'] = time.time() - start_time
+                self._print_summary(stats)
                 print(T['SUCCESS_ALL'])
             else:
                 print(T['INVALID_PATH'])
             return
 
-        epubs = [e for e in path.glob('*.epub') if not e.stem.endswith(('_X3', '_X4', '_X4p'))]
+        epubs = sorted(
+            e for e in path.glob('*.epub')
+            if not e.stem.endswith(('_X3', '_X4', '_X4p'))
+        )
 
         if not epubs:
             print(T['NO_EPUBS'])
@@ -1103,9 +1363,14 @@ class XteinkOptimizerApp:
         print(T['FOUND_EPUBS'].format(len(epubs)))
 
         total = len(epubs)
-        for idx, epub in enumerate(epubs, start=1):
-            self.process_single_epub(epub, current=idx, total=total)
+        stats = self._new_stats(total=total)
+        start_time = time.time()
 
+        for idx, epub in enumerate(epubs, start=1):
+            self.process_single_epub(epub, current=idx, total=total, stats=stats)
+
+        stats['elapsed'] = time.time() - start_time
+        self._print_summary(stats)
         print(T['SUCCESS_ALL'])
 
     # ----------------------------------------------------------

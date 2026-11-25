@@ -1,0 +1,15 @@
+# Salida generada (EPUBs, portadas y catálogo JSON — no subir binarios a Git)
+dist/
+
+# Variables locales de Wrangler (credenciales de prueba)
+.dev.vars
+.wrangler/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+desktop.ini

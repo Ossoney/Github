@@ -1,0 +1,14 @@
+{
+  "source_dir": "C:\\Users\\PORTATIL\\Videos\\CI&FI to Xteink",
+  "exclude_dirs": ["ORIGINAL", "originales", "backup", "backups", ".git"],
+  "output_dir": "dist",
+  "library_title": "CI&FI Xteink OPDS",
+  "library_subtitle": "Biblioteca de Ciencia Ficción optimizada para Xteink X4 Pro",
+  "library_author": "Xteink Biblio OPDS",
+  "page_size": 25,
+  "include_covers": true,
+  "cover_max_width": 240,
+  "cover_max_height": 360,
+  "cover_quality": 72,
+  "max_summary_chars": 500
+}
