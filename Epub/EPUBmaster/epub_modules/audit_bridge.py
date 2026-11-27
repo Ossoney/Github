@@ -263,17 +263,20 @@ class AuditNormModule:
         rep_dir = get_project_root() / "reports" / f"norm_{safe}_{stamp}"
 
         active_levels = levels or [1, 2]
-        res = run_normalization(
-            folder_path=folder_path,
-            config=cfg,
-            levels=active_levels,
-            mode="in_place",
-            dry_run=dry_run,
-            report_dir=rep_dir,
-            show_progress=True,
-        )
-        print_delta_console(res)
-        print(f"\nInformes Delta guardados en: {rep_dir}")
+        norm_levels = [lvl for lvl in active_levels if lvl in (1, 2, 3, 4)]
+        res = None
+        if norm_levels:
+            res = run_normalization(
+                folder_path=folder_path,
+                config=cfg,
+                levels=norm_levels,
+                mode="in_place",
+                dry_run=dry_run,
+                report_dir=rep_dir,
+                show_progress=True,
+            )
+            print_delta_console(res)
+            print(f"\nInformes Delta guardados en: {rep_dir}")
 
         # Unificación con opción [2] Duplicados: si se pidió Nivel 4 en modo real,
         # lanzar también la revisión interactiva completa (con Revisor HTML) para duplicados de obra.
@@ -284,5 +287,14 @@ class AuditNormModule:
                 DupeFinderModule().run(folder_path, recursive=recursive)
             except Exception as e:
                 print(f"[Aviso] No se pudo lanzar el revisor interactivo de duplicados: {e}")
+
+        # Nivel 5: Optimización de tamaño de EPUBs (imágenes + minificación con guardia DRM/verifier)
+        if 5 in active_levels:
+            try:
+                from .optimizer import OptimizerModule
+                print("\n[Nivel 5] Ejecutando optimización de tamaño de EPUBs (con guardia DRM/fixed-layout + verifier)...")
+                OptimizerModule().run(folder_path, dry_run=dry_run, recursive=recursive)
+            except Exception as e:
+                print(f"[Aviso] Error en optimización (Nivel 5): {e}")
 
         return res
