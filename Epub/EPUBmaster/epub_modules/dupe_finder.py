@@ -432,9 +432,14 @@ class DupeFinderModule:
                 if 0 <= idx_sel < len(group):
                     item = group[idx_sel]
                     try:
-                        dest = dupes_dir / item['file'].name
+                        try:
+                            rel_dp = item['file'].resolve().relative_to(Path(folder_path).resolve())
+                        except ValueError:
+                            rel_dp = Path(item['file'].name)
+                        dest = dupes_dir / rel_dp
+                        dest.parent.mkdir(parents=True, exist_ok=True)
                         item['file'].rename(dest)
-                        logger.log(f"Moved duplicate: {item['file'].name} -> {CARPETA_DUPLICADOS}")
-                        print(f"   -> Movido a '{CARPETA_DUPLICADOS}/': {item['file'].name}")
+                        logger.log(f"Moved duplicate: {rel_dp} -> {CARPETA_DUPLICADOS}/{rel_dp}")
+                        print(f"   -> Movido a '{CARPETA_DUPLICADOS}/': {rel_dp}")
                     except Exception as e:
                         print(f"   Error moviendo {item['file'].name}: {e}")

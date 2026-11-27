@@ -293,27 +293,35 @@ class RenamerModule:
                             vvaa_note = " y actualizar metadatos OPF a 'VV.AA.'" if is_various else ""
                             print(f"\n  [SIMULACIÓN] Renombrar: '{f.name}' → '{new_name}' (backup en {CARPETA_ORIGINAL}/){vvaa_note}")
                         else:
-                            # 1. Copiar el original a la carpeta ORIGINAL/
-                            original_path.mkdir(exist_ok=True)
-                            backup_dest = original_path / f.name
+                            # 1. Copiar el original a ORIGINAL/ preservando el árbol de subcarpetas
+                            try:
+                                rel_p = f.resolve().relative_to(folder.resolve())
+                            except ValueError:
+                                rel_p = Path(f.name)
+                            backup_dest = original_path / rel_p
                             if not backup_dest.exists():
+                                backup_dest.parent.mkdir(parents=True, exist_ok=True)
                                 shutil.copy2(str(f), str(backup_dest))
-                            # 2. Renombrar el archivo
+                            # 2. Renombrar el archivo en su propia subcarpeta
                             f.rename(dest)
                             target_file = dest
-                            logger.file_only(f"Renamed: {f.name} -> {new_name} (Backup in {CARPETA_ORIGINAL}/)")
+                            logger.file_only(f"Renamed: {rel_p} -> {new_name} (Backup in {CARPETA_ORIGINAL}/{rel_p})")
 
                             if is_various:
                                 vvaa_to_update.append(target_file)
                         count_ok += 1
                 else:
-                    dest = doubt_path / f.name
+                    try:
+                        rel_d = f.resolve().relative_to(folder.resolve())
+                    except ValueError:
+                        rel_d = Path(f.name)
+                    dest = doubt_path / rel_d
                     if dry_run:
-                        print(f"\n  [SIMULACIÓN] Sin metadatos -> DOUBT: '{f.name}'")
+                        print(f"\n  [SIMULACIÓN] Sin metadatos -> DOUBT: '{rel_d}'")
                     else:
-                        doubt_path.mkdir(exist_ok=True)
+                        dest.parent.mkdir(parents=True, exist_ok=True)
                         shutil.move(str(f), str(dest))
-                        logger.file_only(f"Doubt (No metadata): {f.name}")
+                        logger.file_only(f"Doubt (No metadata): {rel_d}")
                     count_doubt += 1
             except Exception as e:
                 logger.log(f"Error processing {f.name}: {e}")
@@ -344,31 +352,48 @@ class RenamerModule:
 
     def restore_originals(self, folder_path: Union[str, Path], dry_run: bool = False) -> None:
         """
-        Restaura los archivos originales respaldados en la carpeta ORIGINAL/ a la carpeta principal,
-        deshaciendo los cambios de renombrado.
+        Restaura los archivos originales respaldados en ORIGINAL/ preservando exactamente
+        su árbol de subcarpetas (compatible con Renombrar, Optimizar y Normalizar).
         """
-        folder = Path(folder_path)
+        folder = Path(folder_path).resolve()
         original_path = folder / CARPETA_ORIGINAL
 
         if not original_path.exists():
             print(f"No existe la carpeta de respaldo '{CARPETA_ORIGINAL}/' en {folder}.")
             return
 
-        backups = [f for f in original_path.glob("*.epub") if f.is_file()]
+        # Si existe norm_journal.json de EPUBNorm, usar su restaurador acumulativo completo
+        norm_journal = original_path / "norm_journal.json"
+        if norm_journal.is_file():
+            try:
+                from .audit_bridge import AUDIT_AVAILABLE
+                if AUDIT_AVAILABLE:
+                    from norm_modules.safe_io import restore_from_original_folder
+                    res = restore_from_original_folder(folder, backup_dir_name=CARPETA_ORIGINAL, dry_run=dry_run)
+                    print(
+                        f"\nDeshacer ({'SIMULACIÓN' if dry_run else 'OK'}): "
+                        f"{res['restored']} originales restaurados, {res['removed_renamed']} renombrados limpiados, "
+                        f"{res['restored_dupes']} duplicados devueltos, {len(res['errors'])} errores."
+                    )
+                    return
+            except Exception:
+                pass
+
+        backups = [f for f in original_path.rglob("*.epub") if f.is_file()]
         if not backups:
             print(f"La carpeta '{CARPETA_ORIGINAL}/' está vacía. No hay archivos para restaurar.")
             return
 
-        print(f"\nSe encontraron {len(backups)} libros en '{CARPETA_ORIGINAL}/'.")
+        print(f"\nSe encontraron {len(backups)} libros en '{CARPETA_ORIGINAL}/' (incluyendo subcarpetas).")
         if dry_run:
-            print(f"[SIMULACIÓN] Modo Dry-Run activo. Se restaurarían {len(backups)} archivos a {folder}.\n")
+            print(f"[SIMULACIÓN] Se restaurarían {len(backups)} archivos a su ubicación exacta en {folder}.\n")
             for b in backups[:10]:
-                print(f"  - Restauraría: {b.name}")
+                print(f"  - Restauraría: {b.relative_to(original_path)}")
             if len(backups) > 10:
                 print(f"  ... y {len(backups)-10} más.")
             return
 
-        if not ask_yes_no(f"¿Deseas restaurar los {len(backups)} archivos originales y sobreescribir los renombrados?"):
+        if not ask_yes_no(f"¿Deseas restaurar los {len(backups)} archivos originales a sus carpetas exactas?"):
             print("Operación de restauración cancelada.")
             return
 
@@ -376,26 +401,30 @@ class RenamerModule:
         err_count = 0
 
         for idx, b in enumerate(backups, 1):
-            dest = folder / b.name
+            rel = b.relative_to(original_path)
+            dest = folder / rel
             try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(b), str(dest))
                 restored_count += 1
-                logger.log(f"Restored original: {b.name} -> {folder}")
+                logger.log(f"Restored original: {rel} -> {dest}")
             except Exception as e:
                 err_count += 1
-                logger.log(f"Error restoring {b.name}: {e}")
-                print(f"  [Error restaurando] {b.name}: {e}")
+                logger.log(f"Error restoring {rel}: {e}")
+                print(f"  [Error restaurando] {rel}: {e}")
             if idx % 20 == 0 or idx == len(backups):
                 print_progress(idx, len(backups), prefix="Restaurando:")
 
         print(f"\nRestauración completada: {restored_count} libros restaurados, {err_count} errores.")
-        remaining = list(original_path.glob("*.epub"))
-        if not remaining:
-            try:
-                original_path.rmdir()
-                print(f"Carpeta '{CARPETA_ORIGINAL}/' vaciada y eliminada.")
-            except Exception:
-                pass
+        # Limpiar subcarpetas vacías de abajo hacia arriba
+        for dirpath, dirnames, filenames in os.walk(original_path, topdown=False):
+            if not dirnames and not filenames:
+                try:
+                    Path(dirpath).rmdir()
+                except Exception:
+                    pass
+        if not original_path.exists():
+            print(f"Carpeta '{CARPETA_ORIGINAL}/' vaciada y eliminada.")
 
     def run_various_authors(self, folder_path: Union[str, Path], dry_run: bool = False) -> None:
         """

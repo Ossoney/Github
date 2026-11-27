@@ -268,10 +268,15 @@ class LangCleanerModule:
 
                     for idx, (f, code) in enumerate(to_move_files, 1):
                         try:
-                            dest = borrados_path / f.name
+                            try:
+                                rel_l = f.resolve().relative_to(folder.resolve())
+                            except ValueError:
+                                rel_l = Path(f.name)
+                            dest = borrados_path / rel_l
+                            dest.parent.mkdir(parents=True, exist_ok=True)
                             shutil.move(str(f), str(dest))
                             count_moved += 1
-                            logger.log(f"Moved [{code}]: {f.name} -> {CARPETA_BORRADOS}/")
+                            logger.log(f"Moved [{code}]: {rel_l} -> {CARPETA_BORRADOS}/{rel_l}")
                         except Exception as e:
                             count_err += 1
                             logger.log(f"Error moving {f.name}: {e}")
