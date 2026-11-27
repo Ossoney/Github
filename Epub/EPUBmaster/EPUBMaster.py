@@ -15,6 +15,7 @@ from epub_modules.optimizer import OptimizerModule
 from epub_modules.lang_cleaner import LangCleanerModule
 from epub_modules.dupe_finder import DupeFinderModule
 from epub_modules.stats import StatsModule
+from epub_modules.audit_bridge import AuditNormModule
 
 class EPUBMasterApp:
     def __init__(self, folder_path: Optional[str] = None, dry_run: bool = False, recursive: Optional[bool] = None):
@@ -30,6 +31,7 @@ class EPUBMasterApp:
         self.cleaner = LangCleanerModule()
         self.dupe_finder = DupeFinderModule()
         self.stats = StatsModule()
+        self.audit_norm = AuditNormModule()
 
         # Cache de diagnóstico
         self._diag_cache = None
@@ -104,6 +106,8 @@ class EPUBMasterApp:
             print(" [3] Limpiar Idiomas (Mover [EN], [FR], etc. a carpeta segura)")
             print(" [4] Optimizar EPUBs (Reducir tamaño)")
             print(" [5] Ver Estadísticas de la Biblioteca")
+            print(" [A] Auditar Biblioteca (Solo Lectura — 81 reglas + HTML/CSV)")
+            print(" [N] Normalizar Biblioteca (L1-L4 + anti-regresión verifier.py)")
             
             dry_label = "Desactivar" if self.dry_run else "Activar"
             print(f" [6] {dry_label} Modo Simulación (Dry-Run)")
@@ -112,7 +116,7 @@ class EPUBMasterApp:
             print(" [9] Cambiar Carpeta")
             print(" [0] Salir")
 
-            choice = input("\nSelecciona una opción: ").strip()
+            choice = input("\nSelecciona una opción: ").strip().upper()
 
             try:
                 if choice == '1':
@@ -129,6 +133,18 @@ class EPUBMasterApp:
                     self._invalidate_cache()
                 elif choice == '5':
                     self.stats.run(self.folder_path, recursive=self.recursive)
+                elif choice == 'A':
+                    prof = input("Perfil de auditoría ([F]ast rápido / [D]eep completo, Enter=Fast): ").strip().lower()
+                    profile = "deep" if prof.startswith("d") else "fast"
+                    self.audit_norm.run_audit(self.folder_path, profile=profile, recursive=self.recursive)
+                elif choice == 'N':
+                    raw_lvl = input("Niveles a aplicar (ej. 1,2 o 1,2,3,4 | Enter=1,2): ").strip()
+                    lvls = [int(x) for x in raw_lvl.split(",") if x.strip() in ("1", "2", "3", "4")] or [1, 2]
+                    nb = input("¿Omitir copia ORIGINAL/ para ahorrar espacio en disco? (s/N): ").strip().lower() in ("s", "y")
+                    self.audit_norm.run_normalize(
+                        self.folder_path, levels=lvls, dry_run=self.dry_run, recursive=self.recursive, no_backup=nb
+                    )
+                    self._invalidate_cache()
                 elif choice == '6':
                     self.dry_run = not self.dry_run
                     estado = "ACTIVADO" if self.dry_run else "DESACTIVADO"
@@ -159,10 +175,16 @@ class EPUBMasterApp:
                 logger.log(f"Error inesperado en la opción {choice}: {e}")
                 print(f"\n[Error inesperado] {e}")
 
-            if choice in ['1', '2', '3', '4', '5', '6', '7', '8']:
+            if choice in ['1', '2', '3', '4', '5', '6', '7', '8', 'A', 'N']:
                 input("\nPresiona ENTER para volver al menú...")
 
-    def run_cli_action(self, action: str) -> None:
+    def run_cli_action(
+        self,
+        action: str,
+        profile: str = "fast",
+        levels: Optional[List[int]] = None,
+        no_backup: bool = False,
+    ) -> None:
         """Ejecuta una acción directamente sin menú (modo CLI/headless)."""
         logger.set_folder(self.folder_path)
         print(f"Modo CLI - Carpeta: {self.folder_path} | Acción: {action} | Dry-Run: {self.dry_run} | Recursivo: {self.recursive}")
@@ -178,10 +200,16 @@ class EPUBMasterApp:
             self.optimizer.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
         elif act in ('stats', 'estadisticas', '5'):
             self.stats.run(self.folder_path, recursive=self.recursive)
+        elif act in ('audit', 'auditar', 'a'):
+            self.audit_norm.run_audit(self.folder_path, profile=profile, recursive=self.recursive)
+        elif act in ('normalize', 'normalizar', 'n'):
+            self.audit_norm.run_normalize(
+                self.folder_path, levels=levels or [1, 2], dry_run=self.dry_run, recursive=self.recursive, no_backup=no_backup
+            )
         elif act in ('restore', 'deshacer', '7'):
             self.renamer.restore_originals(self.folder_path, dry_run=self.dry_run)
         else:
-            print(f"Error: Acción CLI '{action}' no reconocida. Opciones: rename, dupes, clean-lang, optimize, stats, restore.")
+            print(f"Error: Acción CLI '{action}' no reconocida. Opciones: rename, dupes, clean-lang, optimize, stats, audit, normalize, restore.")
             sys.exit(1)
 
         metadata_cache.save()
@@ -213,8 +241,11 @@ class EPUBMasterApp:
 def main() -> None:
     parser = argparse.ArgumentParser(description="EPUB Master Suite - Gestión masiva de bibliotecas EPUB")
     parser.add_argument("--folder", "-f", type=str, help="Ruta de la carpeta con los libros EPUB")
-    parser.add_argument("--action", "-a", type=str, choices=['rename', 'dupes', 'clean-lang', 'optimize', 'stats', 'restore'],
+    parser.add_argument("--action", "-a", type=str, choices=['rename', 'dupes', 'clean-lang', 'optimize', 'stats', 'audit', 'normalize', 'restore'],
                         help="Acción automática a ejecutar en modo CLI (sin menú interactivo)")
+    parser.add_argument("--profile", choices=['fast', 'deep'], default='fast', help="Perfil para --action audit")
+    parser.add_argument("--levels", type=str, default='1,2', help="Niveles para --action normalize (ej. 1,2 o 1,2,3,4)")
+    parser.add_argument("--no-backup", action="store_true", help="Omitir carpeta ORIGINAL/ en --action normalize")
     parser.add_argument("--dry-run", "-d", action="store_true", help="Activa el modo simulación (no modifica archivos)")
     parser.add_argument("--recursive", "-r", action="store_true", help="Escanea también subdirectorios")
 
@@ -230,7 +261,8 @@ def main() -> None:
         if not args.folder:
             print("Error: Para ejecutar en modo CLI con --action debes especificar --folder <ruta>.")
             sys.exit(1)
-        app.run_cli_action(args.action)
+        lvls = [int(x) for x in args.levels.split(",") if x.strip() in ("1", "2", "3", "4")] or [1, 2]
+        app.run_cli_action(args.action, profile=args.profile, levels=lvls, no_backup=args.no_backup)
     else:
         app.start()
 

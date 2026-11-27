@@ -141,12 +141,21 @@ class RenamerModule:
 
         author_clean = self._clean_filename(self._invert_name(author))
         title_clean = self._clean_filename(title)
+        # Eliminar signos '¿'/'¡' huérfanos en Windows si desapareció '?'/'!'
+        if "¿" in title_clean and "?" not in title_clean:
+            title_clean = title_clean.replace("¿", "").strip()
+        if "¡" in title_clean and "!" not in title_clean:
+            title_clean = title_clean.replace("¡", "").strip()
 
         new_name = f"{author_clean} - {title_clean}"
         if extras_izq:
             new_name = f"{extras_izq} {new_name}"
         if extras_der:
             new_name = f"{new_name} {extras_der}"
+
+        # Control de longitud segura para rutas Windows (<=255 chars)
+        if len(new_name) > 205:
+            new_name = new_name[:205].rstrip(" .,-")
 
         return new_name + ".epub"
 

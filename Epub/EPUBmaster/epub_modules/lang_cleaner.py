@@ -9,6 +9,7 @@ from .utils import (
     logger, ask_yes_no, COMMON_TEXTS, EXCLUDED_DIRS,
     load_config, find_epub_files, print_progress
 )
+from .audit_bridge import detect_real_epub_language
 
 # =========================================================
 # CONFIGURACIÓN
@@ -224,16 +225,36 @@ class LangCleanerModule:
                 print(f"Opción '{raw_input}' no reconocida. Introduce las letras de la lista (ej: A o A, B).")
                 continue
 
-            # Recolectar archivos a mover
+            # Recolectar archivos a mover, protegiendo falsos positivos cuyo texto real sea español
             to_move_files: List[Tuple[Path, str]] = []
-            print(f"\nResumen de idiomas seleccionados:")
+            protected_es: List[Path] = []
+            print(f"\nVerificando idioma real del texto interior en los idiomas seleccionados...")
             for code in selected_codes:
                 g = lang_groups[code]
-                print(f"  • [{code}] {g['name']}: {len(g['files'])} archivo(s)")
+                kept_for_code = 0
                 for f in g['files']:
-                    to_move_files.append((f, code))
+                    real_lang = detect_real_epub_language(f)
+                    if real_lang == 'es':
+                        protected_es.append(f)
+                        logger.log(f"Protected false positive [{code}] (real text=es): {f.name}")
+                    else:
+                        to_move_files.append((f, code))
+                        kept_for_code += 1
+                print(f"  • [{code}] {g['name']}: {kept_for_code} confirmado(s) para mover")
+
+            if protected_es:
+                print(f"\n[PROTEGIDOS] {len(protected_es)} libro(s) tienen etiqueta extranjera pero su texto real es ESPAÑOL (no se moverán):")
+                for pf in protected_es[:10]:
+                    print(f"   ✓ {pf.name}")
+                if len(protected_es) > 10:
+                    print(f"   ... y {len(protected_es) - 10} más.")
 
             total_to_move = len(to_move_files)
+            if total_to_move == 0:
+                print("\nNo hay archivos confirmados para mover en esta selección.")
+                for code in selected_codes:
+                    del lang_groups[code]
+                continue
 
             if dry_run:
                 print(f"\n[SIMULACIÓN] Se moverían {total_to_move} archivos a '{CARPETA_BORRADOS}/'.")
