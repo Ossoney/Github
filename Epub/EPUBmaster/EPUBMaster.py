@@ -294,7 +294,8 @@ class EPUBMasterApp:
                         print(f"    {_UI.CYAN}[2]{_UI.RESET} Metadatos ePubLibre       {_UI.DIM}Título/autor, VV.AA., file-as, idioma real, géneros y sinopsis{_UI.RESET}")
                         print(f"    {_UI.CYAN}[3]{_UI.RESET} Contenido e imágenes      {_UI.DIM}Mojibake, portadas (o minimalista 600x900), CMYK, >300 KB y CSS{_UI.RESET}")
                         print(f"    {_UI.CYAN}[4]{_UI.RESET} Nombres y duplicados      {_UI.DIM}Formato ePubLibre completo + Revisor HTML interactivo{_UI.RESET}")
-                        raw_lvl = input("\n  Niveles a aplicar (ej. 1,2 o 1,2,3,4 | Enter=1,2): ").strip()
+                        print(f"    {_UI.CYAN}[5]{_UI.RESET} Optimizar tamaño          {_UI.DIM}Comprime imágenes + minifica HTML/CSS (con guardia DRM/verifier){_UI.RESET}")
+                        raw_lvl = input("\n  Niveles a aplicar (ej. 1,2 o 1,2,3,4,5 | Enter=1,2): ").strip()
                         nb = input("  ¿Omitir copia ORIGINAL/ para ahorrar espacio en disco? (s/N): ").strip().lower() in ("s", "y")
                     else:
                         print(f"\n  {_UI.BOLD}{_UI.MAGENTA}NORMALIZATION LEVELS:{_UI.RESET}")
@@ -302,9 +303,10 @@ class EPUBMasterApp:
                         print(f"    {_UI.CYAN}[2]{_UI.RESET} ePubLibre metadata        {_UI.DIM}Title/author, VV.AA., file-as, real language, subjects & blurb{_UI.RESET}")
                         print(f"    {_UI.CYAN}[3]{_UI.RESET} Content, covers & CSS     {_UI.DIM}Mojibake, covers (or minimalist 600x900), CMYK, >300 KB & CSS{_UI.RESET}")
                         print(f"    {_UI.CYAN}[4]{_UI.RESET} Filenames & duplicates    {_UI.DIM}Full ePubLibre naming + interactive HTML Reviewer{_UI.RESET}")
-                        raw_lvl = input("\n  Levels to apply (e.g. 1,2 or 1,2,3,4 | Enter=1,2): ").strip()
+                        print(f"    {_UI.CYAN}[5]{_UI.RESET} Optimize size             {_UI.DIM}Compress images + minify HTML/CSS (with DRM/verifier guard){_UI.RESET}")
+                        raw_lvl = input("\n  Levels to apply (e.g. 1,2 or 1,2,3,4,5 | Enter=1,2): ").strip()
                         nb = input("  Skip ORIGINAL/ backup folder to save disk space? (y/N): ").strip().lower() in ("s", "y")
-                    lvls = [int(x) for x in raw_lvl.split(",") if x.strip() in ("1", "2", "3", "4")] or [1, 2]
+                    lvls = [int(x) for x in raw_lvl.split(",") if x.strip() in ("1", "2", "3", "4", "5")] or [1, 2]
                     self.audit_norm.run_normalize(
                         self.folder_path, levels=lvls, dry_run=self.dry_run, recursive=self.recursive, no_backup=nb
                     )
@@ -425,7 +427,7 @@ def main() -> None:
         if not args.folder:
             print("Error: Para ejecutar en modo CLI con --action debes especificar --folder <ruta>.")
             sys.exit(1)
-        lvls = [int(x) for x in args.levels.split(",") if x.strip() in ("1", "2", "3", "4")] or [1, 2]
+        lvls = [int(x) for x in args.levels.split(",") if x.strip() in ("1", "2", "3", "4", "5")] or [1, 2]
         app.run_cli_action(args.action, profile=args.profile, levels=lvls, no_backup=args.no_backup)
     else:
         app.start()
