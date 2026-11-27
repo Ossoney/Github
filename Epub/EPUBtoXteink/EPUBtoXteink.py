@@ -1351,10 +1351,23 @@ class XteinkOptimizerApp:
                 print(T['INVALID_PATH'])
             return
 
-        epubs = sorted(
-            e for e in path.glob('*.epub')
-            if not e.stem.endswith(('_X3', '_X4', '_X4p'))
-        )
+        excluded_dirs = {'ORIGINAL', 'DOUBT', 'QUARANTINE', 'POSIBLES_DUPLICADOS', '_BORRADOS_IDIOMA', '.git'}
+        is_recursive = getattr(self, 'recursive', load_config().get('recursive_scan', True))
+        if is_recursive:
+            found_epubs = []
+            for root_dir, dirnames, filenames in os.walk(path):
+                dirnames[:] = [d for d in dirnames if d not in excluded_dirs]
+                for fname in filenames:
+                    if fname.lower().endswith('.epub'):
+                        p_ep = Path(root_dir) / fname
+                        if not p_ep.stem.endswith(('_X3', '_X4', '_X4p')):
+                            found_epubs.append(p_ep)
+            epubs = sorted(found_epubs)
+        else:
+            epubs = sorted(
+                e for e in path.glob('*.epub')
+                if not e.stem.endswith(('_X3', '_X4', '_X4p'))
+            )
 
         if not epubs:
             print(T['NO_EPUBS'])
@@ -1400,12 +1413,15 @@ class XteinkOptimizerApp:
             print(T['ACTIVE_DEVICE'].format(self.device_name, self.max_width, self.max_height))
 
             sim_label = T['SIM_LABEL'] if self.dry_run else ""
+            is_rec = getattr(self, 'recursive', load_config().get('recursive_scan', True))
+            rec_lbl = ("SÍ (incluye subcarpetas)" if is_rec else "NO (solo raíz)") if self.lang == 'es' else ("YES (includes subfolders)" if is_rec else "NO (root only)")
             print(T['ACTIONS_HEADER'].format(sim_label))
             print(T['MENU_1'])
             print(T['MENU_2_ON'] if self.dry_run else T['MENU_2_OFF'])
             print(T['MENU_3'])
             print(T['MENU_4'])
             print(T['MENU_5'])
+            print(f" [6] {'Alternar escaneo recursivo' if self.lang == 'es' else 'Toggle recursive scan'} ({rec_lbl})")
             print(T['MENU_0'])
 
             choice = input(T['SELECT_OPTION']).strip()
@@ -1423,6 +1439,9 @@ class XteinkOptimizerApp:
             elif choice == '5':
                 self.run_wallpaper_optimization()
                 input(T['PRESS_ENTER'])
+            elif choice == '6':
+                self.recursive = not getattr(self, 'recursive', load_config().get('recursive_scan', True))
+                save_config({'recursive_scan': self.recursive})
             elif choice == '0':
                 print(T['EXIT_MSG'])
                 sys.exit(0)
