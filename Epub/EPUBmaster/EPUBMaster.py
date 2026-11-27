@@ -164,7 +164,7 @@ class EPUBMasterApp:
 
             print(f"\n  {_UI.BOLD}{_UI.GRAY}▸ CONTROL Y CONFIGURACIÓN{_UI.RESET}")
             print(
-                f"    {_UI.YELLOW}[6]{_UI.RESET} {dry_label} Dry-Run   "
+                f"    {_UI.YELLOW}[6]{_UI.RESET} {dry_label} Simulación   "
                 f"{_UI.YELLOW}[7]{_UI.RESET} Restaurar   "
                 f"{_UI.YELLOW}[8]{_UI.RESET} Recursivo   "
                 f"{_UI.YELLOW}[9]{_UI.RESET} Carpeta   "
