@@ -52,6 +52,96 @@ class _UI:
 
 _UI.enable_windows_ansi()
 
+
+UI_TEXTS: Dict[str, Dict[str, str]] = {
+    "es": {
+        "title": "EPUB MASTER SUITE  ·  Gestión, Auditoría y Normalización",
+        "library": "Biblioteca:",
+        "status": "Estado:",
+        "sim_on": "SIMULACIÓN ACTIVA",
+        "real_mode": "MODO REAL",
+        "rec_yes": "RECURSIVO: SÍ",
+        "rec_no": "SOLO RAÍZ",
+        "diag_title": "DIAGNÓSTICO RÁPIDO",
+        "analyzing": "Analizando biblioteca en paralelo...",
+        "lbl_names": "Nombres",
+        "lbl_dupes": "Duplicados",
+        "lbl_langs": "Idiomas",
+        "lbl_opt": "Optimizar",
+        "sec_manage": "▸ GESTIÓN Y LIMPIEZA",
+        "opt_1": "Renombrar archivos",
+        "opt_1_d": "Apellido, Nombre - Título / VV.AA.",
+        "opt_2": "Gestionar duplicados",
+        "opt_2_d": "Auto-versiones + Revisor HTML interactivo",
+        "opt_3": "Limpiar idiomas",
+        "opt_3_d": "Verifica texto real antes de mover a _BORRADOS_IDIOMA",
+        "opt_4": "Optimizar EPUBs",
+        "opt_4_d": "Comprime imágenes + guardia DRM/fixed-layout + verifier",
+        "opt_5": "Estadísticas",
+        "opt_5_d": "Resumen general de autores, tamaños y formatos",
+        "sec_audit": "▸ AUDITORÍA Y NORMALIZACIÓN AVANZADA (EPUBaudit)",
+        "opt_a": "Auditar biblioteca",
+        "opt_a_d": "Solo lectura · 81 reglas · Panel HTML + CSV",
+        "opt_n": "Normalizar biblioteca",
+        "opt_n_d": "Niveles L1-L4 · ORIGINAL/ o directo + anti-regresión",
+        "sec_ctrl": "▸ CONTROL Y CONFIGURACIÓN",
+        "enable": "Activar",
+        "disable": "Desactivar",
+        "sim_lbl": "Simulación",
+        "undo_lbl": "Deshacer",
+        "rec_lbl": "Recursivo",
+        "folder_lbl": "Carpeta",
+        "exit_lbl": "Salir",
+        "prompt": "Selecciona una opción ❯ ",
+        "press_enter": "\nPresiona ENTER para volver al menú...",
+        "invalid": "Opción no válida. Enter para continuar...",
+        "bye": "¡Hasta luego!",
+    },
+    "en": {
+        "title": "EPUB MASTER SUITE  ·  Management, Audit & Normalization",
+        "library": "Library:",
+        "status": "Status:",
+        "sim_on": "SIMULATION ON",
+        "real_mode": "LIVE MODE",
+        "rec_yes": "RECURSIVE: YES",
+        "rec_no": "ROOT ONLY",
+        "diag_title": "QUICK DIAGNOSTICS",
+        "analyzing": "Scanning library in parallel...",
+        "lbl_names": "Names",
+        "lbl_dupes": "Duplicates",
+        "lbl_langs": "Languages",
+        "lbl_opt": "Optimize",
+        "sec_manage": "▸ MANAGEMENT & CLEANUP",
+        "opt_1": "Rename files",
+        "opt_1_d": "Last, First - Title / VV.AA.",
+        "opt_2": "Manage duplicates",
+        "opt_2_d": "Auto-versions + interactive HTML Reviewer",
+        "opt_3": "Clean languages",
+        "opt_3_d": "Verifies real body text before moving to _BORRADOS_IDIOMA",
+        "opt_4": "Optimize EPUBs",
+        "opt_4_d": "Image compression + DRM/fixed-layout guard + verifier",
+        "opt_5": "Statistics",
+        "opt_5_d": "Overview of authors, sizes, and formats",
+        "sec_audit": "▸ ADVANCED AUDIT & NORMALIZATION (EPUBaudit)",
+        "opt_a": "Audit library",
+        "opt_a_d": "Read-only · 81 rules · HTML + CSV dashboard",
+        "opt_n": "Normalize library",
+        "opt_n_d": "Levels L1-L4 · ORIGINAL/ or direct + anti-regression",
+        "sec_ctrl": "▸ CONTROL & SETTINGS",
+        "enable": "Enable",
+        "disable": "Disable",
+        "sim_lbl": "Simulation",
+        "undo_lbl": "Undo",
+        "rec_lbl": "Recursive",
+        "folder_lbl": "Folder",
+        "exit_lbl": "Exit",
+        "prompt": "Select an option ❯ ",
+        "press_enter": "\nPress ENTER to return to menu...",
+        "invalid": "Invalid option. Press ENTER to continue...",
+        "bye": "Goodbye!",
+    },
+}
+
 class EPUBMasterApp:
     def __init__(self, folder_path: Optional[str] = None, dry_run: bool = False, recursive: Optional[bool] = None):
         self.lang = get_system_language()
@@ -85,30 +175,35 @@ class EPUBMasterApp:
         self._diag_cache = None
         self._diag_cache_time = 0
 
+    def _t(self, key: str) -> str:
+        lang_key = "es" if str(self.lang).lower().startswith("es") else "en"
+        return UI_TEXTS[lang_key].get(key, UI_TEXTS["en"].get(key, key))
+
     def _render_header(self) -> None:
         w = 72
-        dry_pill = _UI.badge("SIMULACIÓN ACTIVA", _UI.YELLOW) if self.dry_run else _UI.badge("MODO REAL", _UI.GREEN)
-        rec_pill = _UI.badge("RECURSIVO: SÍ", _UI.CYAN) if self.recursive else _UI.badge("SOLO RAÍZ", _UI.GRAY)
+        dry_pill = _UI.badge(self._t("sim_on"), _UI.YELLOW) if self.dry_run else _UI.badge(self._t("real_mode"), _UI.GREEN)
+        rec_pill = _UI.badge(self._t("rec_yes"), _UI.CYAN) if self.recursive else _UI.badge(self._t("rec_no"), _UI.GRAY)
         folder_disp = str(self.folder_path or "")
         if len(folder_disp) > 54:
             folder_disp = "..." + folder_disp[-51:]
 
         print(f"{_UI.CYAN}╔{'═' * w}╗{_UI.RESET}")
-        title = "EPUB MASTER SUITE  ·  Gestión, Auditoría y Normalización"
+        title = self._t("title")
         print(f"{_UI.CYAN}║{_UI.RESET}{_UI.BOLD}{_UI.WHITE}{title.center(w)}{_UI.RESET}{_UI.CYAN}║{_UI.RESET}")
         print(f"{_UI.CYAN}╠{'═' * w}╣{_UI.RESET}")
-        print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}Biblioteca:{_UI.RESET} {_UI.WHITE}{folder_disp:<57}{_UI.RESET} {_UI.CYAN}║{_UI.RESET}")
-        print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}Estado:{_UI.RESET}     {dry_pill}  {rec_pill}")
+        print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}{self._t('library'):<11}{_UI.RESET} {_UI.WHITE}{folder_disp:<57}{_UI.RESET} {_UI.CYAN}║{_UI.RESET}")
+        print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}{self._t('status'):<11}{_UI.RESET} {dry_pill}  {rec_pill}")
         print(f"{_UI.CYAN}╚{'═' * w}╝{_UI.RESET}")
 
     def _render_diag_panel(self, stats_rename, stats_dupe, stats_lang, stats_opt) -> None:
         w = 72
-        print(f"\n{_UI.BLUE}╭─{_UI.RESET} {_UI.BOLD}{_UI.BLUE}DIAGNÓSTICO RÁPIDO{_UI.RESET} {_UI.BLUE}{'─' * (w - 21)}╮{_UI.RESET}")
+        dtitle = self._t("diag_title")
+        print(f"\n{_UI.BLUE}╭─{_UI.RESET} {_UI.BOLD}{_UI.BLUE}{dtitle}{_UI.RESET} {_UI.BLUE}{'─' * max(2, w - len(dtitle) - 3)}╮{_UI.RESET}")
         rows = [
-            ("Nombres",    stats_rename["needs_action"], stats_rename["description"]),
-            ("Duplicados", stats_dupe["needs_action"],   stats_dupe["description"]),
-            ("Idiomas",    stats_lang["needs_action"],   stats_lang["description"]),
-            ("Optimizar",  stats_opt["needs_action"],    stats_opt["description"]),
+            (self._t("lbl_names"), stats_rename["needs_action"], stats_rename["description"]),
+            (self._t("lbl_dupes"), stats_dupe["needs_action"],   stats_dupe["description"]),
+            (self._t("lbl_langs"), stats_lang["needs_action"],   stats_lang["description"]),
+            (self._t("lbl_opt"),   stats_opt["needs_action"],    stats_opt["description"]),
         ]
         for lbl, cnt, desc in rows:
             print(f"{_UI.BLUE}│{_UI.RESET}  {_UI.WHITE}{lbl:<11}{_UI.RESET} {_UI.count_pill(cnt)}  {_UI.DIM}{desc}{_UI.RESET}")
@@ -124,7 +219,7 @@ class EPUBMasterApp:
 
         clear_screen()
         self._render_header()
-        print(f"\n{_UI.DIM}  Analizando biblioteca en paralelo...{_UI.RESET}", end="\r")
+        print(f"\n{_UI.DIM}  {self._t('analyzing')}{_UI.RESET}", end="\r")
         with ThreadPoolExecutor(max_workers=4) as _ex:
             _f1 = _ex.submit(self.renamer.analyze, self.folder_path, None, self.recursive)
             _f2 = _ex.submit(self.dupe_finder.analyze, self.folder_path, None, self.recursive)
@@ -144,34 +239,34 @@ class EPUBMasterApp:
         return self._diag_cache
 
     def _show_dry_run_status(self) -> str:
-        return " [MODO SIMULACIÓN ACTIVO]" if self.dry_run else ""
+        return f" [{self._t('sim_on')}]" if self.dry_run else ""
 
     def show_menu(self) -> None:
         while True:
             self.run_diagnostics()
-            dry_label = "Desactivar" if self.dry_run else "Activar"
+            dry_label = self._t("disable") if self.dry_run else self._t("enable")
 
-            print(f"\n  {_UI.BOLD}{_UI.CYAN}▸ GESTIÓN Y LIMPIEZA{_UI.RESET}")
-            print(f"    {_UI.CYAN}[1]{_UI.RESET} Renombrar archivos       {_UI.DIM}Apellido, Nombre - Título / VV.AA.{_UI.RESET}")
-            print(f"    {_UI.CYAN}[2]{_UI.RESET} Gestionar duplicados     {_UI.DIM}Auto-versiones + Revisor HTML interactivo{_UI.RESET}")
-            print(f"    {_UI.CYAN}[3]{_UI.RESET} Limpiar idiomas          {_UI.DIM}Verifica texto real antes de mover a _BORRADOS_IDIOMA{_UI.RESET}")
-            print(f"    {_UI.CYAN}[4]{_UI.RESET} Optimizar EPUBs          {_UI.DIM}Comprime imágenes + guardia DRM/fixed-layout + verifier{_UI.RESET}")
-            print(f"    {_UI.CYAN}[5]{_UI.RESET} Estadísticas             {_UI.DIM}Resumen general de autores, tamaños y formatos{_UI.RESET}")
+            print(f"\n  {_UI.BOLD}{_UI.CYAN}{self._t('sec_manage')}{_UI.RESET}")
+            print(f"    {_UI.CYAN}[1]{_UI.RESET} {self._t('opt_1'):<24} {_UI.DIM}{self._t('opt_1_d')}{_UI.RESET}")
+            print(f"    {_UI.CYAN}[2]{_UI.RESET} {self._t('opt_2'):<24} {_UI.DIM}{self._t('opt_2_d')}{_UI.RESET}")
+            print(f"    {_UI.CYAN}[3]{_UI.RESET} {self._t('opt_3'):<24} {_UI.DIM}{self._t('opt_3_d')}{_UI.RESET}")
+            print(f"    {_UI.CYAN}[4]{_UI.RESET} {self._t('opt_4'):<24} {_UI.DIM}{self._t('opt_4_d')}{_UI.RESET}")
+            print(f"    {_UI.CYAN}[5]{_UI.RESET} {self._t('opt_5'):<24} {_UI.DIM}{self._t('opt_5_d')}{_UI.RESET}")
 
-            print(f"\n  {_UI.BOLD}{_UI.MAGENTA}▸ AUDITORÍA Y NORMALIZACIÓN AVANZADA (EPUBaudit){_UI.RESET}")
-            print(f"    {_UI.MAGENTA}[A]{_UI.RESET} Auditar biblioteca       {_UI.DIM}Solo lectura · 81 reglas · Panel HTML + CSV{_UI.RESET}")
-            print(f"    {_UI.MAGENTA}[N]{_UI.RESET} Normalizar biblioteca    {_UI.DIM}Niveles L1-L4 · ORIGINAL/ o directo + anti-regresión{_UI.RESET}")
+            print(f"\n  {_UI.BOLD}{_UI.MAGENTA}{self._t('sec_audit')}{_UI.RESET}")
+            print(f"    {_UI.MAGENTA}[A]{_UI.RESET} {self._t('opt_a'):<24} {_UI.DIM}{self._t('opt_a_d')}{_UI.RESET}")
+            print(f"    {_UI.MAGENTA}[N]{_UI.RESET} {self._t('opt_n'):<24} {_UI.DIM}{self._t('opt_n_d')}{_UI.RESET}")
 
-            print(f"\n  {_UI.BOLD}{_UI.GRAY}▸ CONTROL Y CONFIGURACIÓN{_UI.RESET}")
+            print(f"\n  {_UI.BOLD}{_UI.GRAY}{self._t('sec_ctrl')}{_UI.RESET}")
             print(
-                f"    {_UI.YELLOW}[6]{_UI.RESET} {dry_label} Simulación   "
-                f"{_UI.YELLOW}[7]{_UI.RESET} Deshacer   "
-                f"{_UI.YELLOW}[8]{_UI.RESET} Recursivo   "
-                f"{_UI.YELLOW}[9]{_UI.RESET} Carpeta   "
-                f"{_UI.RED}[0]{_UI.RESET} Salir"
+                f"    {_UI.YELLOW}[6]{_UI.RESET} {dry_label} {self._t('sim_lbl')}   "
+                f"{_UI.YELLOW}[7]{_UI.RESET} {self._t('undo_lbl')}   "
+                f"{_UI.YELLOW}[8]{_UI.RESET} {self._t('rec_lbl')}   "
+                f"{_UI.YELLOW}[9]{_UI.RESET} {self._t('folder_lbl')}   "
+                f"{_UI.RED}[0]{_UI.RESET} {self._t('exit_lbl')}"
             )
 
-            choice = input(f"\n  {_UI.BOLD}Selecciona una opción ❯ {_UI.RESET}").strip().upper()
+            choice = input(f"\n  {_UI.BOLD}{self._t('prompt')}{_UI.RESET}").strip().upper()
 
             try:
                 if choice == '1':
