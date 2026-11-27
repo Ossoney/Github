@@ -245,10 +245,31 @@ class RenamerModule:
                     if not title:
                         title = name_title or base
 
-                new_name = self._construct_new_name(author, title, f.stem)
+                if _build_epl_name is not None and (title or author):
+                    meta_dict = {
+                        "title": title or "",
+                        "authors": ["VV.AA."] if is_various else ([author] if author else []),
+                    }
+                    new_name = _build_epl_name(f, meta_dict, _audit_cfg) or self._construct_new_name(author, title, f.stem)
+                else:
+                    new_name = self._construct_new_name(author, title, f.stem)
                 return (f, new_name, is_various, None)
             except Exception as e:
                 return (f, None, False, e)
+
+        # Cargar motor unificado ePubLibre completo + diario acumulativo
+        _build_epl_name = None
+        _update_journal = None
+        _audit_cfg: Dict[str, Any] = {}
+        try:
+            from .audit_bridge import AUDIT_AVAILABLE
+            if AUDIT_AVAILABLE:
+                from audit_modules.utils import load_config as _load_audit_cfg
+                from norm_modules.fix_library import build_normalized_filename as _build_epl_name
+                from norm_modules.safe_io import update_original_journal as _update_journal
+                _audit_cfg = _load_audit_cfg()
+        except Exception:
+            pass
 
         workers = min(16, (os.cpu_count() or 4) * 2)
         with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -260,6 +281,7 @@ class RenamerModule:
         count_doubt = 0
         count_err = 0
         vvaa_to_update: List[Path] = []
+        journal_entries: List[Dict[str, str]] = []
 
         total_items = len(items)
         print(f"Aplicando renombrado y copias de seguridad...")
@@ -305,6 +327,7 @@ class RenamerModule:
                             # 2. Renombrar el archivo en su propia subcarpeta
                             f.rename(dest)
                             target_file = dest
+                            journal_entries.append({"original_path": str(f), "final_path": str(dest)})
                             logger.file_only(f"Renamed: {rel_p} -> {new_name} (Backup in {CARPETA_ORIGINAL}/{rel_p})")
 
                             if is_various:
@@ -343,6 +366,17 @@ class RenamerModule:
                         count_vvaa_meta += 1
 
             metadata_cache.save()
+
+        if journal_entries and not dry_run and _update_journal is not None:
+            _update_journal(
+                folder,
+                {
+                    "meta": {"folder": str(folder.resolve()), "mode": "in_place", "dry_run": False},
+                    "entries": journal_entries,
+                    "duplicates_moved": [],
+                },
+                backup_dir_name=CARPETA_ORIGINAL,
+            )
 
         vvaa_msg = f", {count_vvaa_meta} libros actualizados internamente a 'VV.AA.'" if count_vvaa_meta > 0 else ""
         if dry_run:
