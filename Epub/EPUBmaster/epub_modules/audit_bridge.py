@@ -274,4 +274,15 @@ class AuditNormModule:
         )
         print_delta_console(res)
         print(f"\nInformes Delta guardados en: {rep_dir}")
+
+        # Unificación con opción [2] Duplicados: si se pidió Nivel 4 en modo real,
+        # lanzar también la revisión interactiva completa (con Revisor HTML) para duplicados de obra.
+        if 4 in active_levels and not dry_run:
+            try:
+                from .dupe_finder import DupeFinderModule
+                print("\n[Nivel 4] Comprobando duplicados de obra similares (modo interactivo + Revisor HTML)...")
+                DupeFinderModule().run(folder_path, recursive=recursive)
+            except Exception as e:
+                print(f"[Aviso] No se pudo lanzar el revisor interactivo de duplicados: {e}")
+
         return res
