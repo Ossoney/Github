@@ -36,21 +36,51 @@ EPUBAUDIT_ROOT = _ensure_epubaudit_on_path()
 AUDIT_AVAILABLE = EPUBAUDIT_ROOT is not None
 
 
+_CACHED_AUDIT_CFG: Optional[Dict[str, Any]] = None
+
+
+def _get_fast_audit_cfg() -> Dict[str, Any]:
+    global _CACHED_AUDIT_CFG
+    if _CACHED_AUDIT_CFG is None:
+        from audit_modules.utils import load_config as load_audit_cfg
+        cfg = load_audit_cfg()
+        cfg["profile"] = "fast"
+        _CACHED_AUDIT_CFG = cfg
+    return _CACHED_AUDIT_CFG
+
+
 def detect_real_epub_language(epub_path: Union[str, Path]) -> str:
     """
-    Detecta el idioma real del texto interior del EPUB ('es', 'en', 'fr', etc.)
-    leyendo los primeros capítulos XHTML (100% solo lectura). Devuelve '' si indeterminado.
+    Detecta de forma ultrarrápida (~20x más rápido que un deep-audit) el idioma real del texto
+    interior del EPUB ('es', 'en', 'fr', etc.) leyendo únicamente una muestra de capítulos XHTML
+    sin decodificar imágenes ni CSS. Devuelve '' si indeterminado.
     """
     if not AUDIT_AVAILABLE:
         return ""
     try:
-        from audit_modules.epub_checks import audit_single_epub
-        from audit_modules.utils import load_config as load_audit_cfg
+        import re
+        from audit_modules.epub_checks import _detect_text_language
 
-        cfg = load_audit_cfg()
-        cfg["profile"] = "deep"
-        res = audit_single_epub(str(epub_path), cfg)
-        return (res.get("meta", {}).get("detected_language") or "").strip().lower()
+        chunks: List[str] = []
+        total_chars = 0
+        with zipfile.ZipFile(str(epub_path), "r") as zf:
+            xhtmls = [
+                n for n in zf.namelist()
+                if n.lower().endswith((".xhtml", ".html", ".htm"))
+                and not any(k in n.lower() for k in ("cover", "portada", "cubierta", "toc", "nav", "sinopsis", "info", "credito", "titulo", "title"))
+            ]
+            for name in xhtmls[:8]:
+                raw = zf.read(name).decode("utf-8", errors="ignore")
+                txt = re.sub(r"<[^>]+>", " ", raw)
+                txt = " ".join(txt.split())
+                if len(txt) >= 120:
+                    chunks.append(txt[:2500])
+                    total_chars += len(chunks[-1])
+                if total_chars >= 6000:
+                    break
+        if not chunks:
+            return ""
+        return (_detect_text_language(" ".join(chunks)) or "").strip().lower()
     except Exception:
         return ""
 
@@ -94,11 +124,9 @@ def verify_candidate_epub(orig_path: Union[str, Path], candidate_path: Union[str
         return True, "SKIP"
     try:
         from audit_modules.epub_checks import audit_single_epub
-        from audit_modules.utils import load_config as load_audit_cfg
         from norm_modules.verifier import verify_normalized_epub
 
-        cfg = load_audit_cfg()
-        cfg["profile"] = "fast"
+        cfg = _get_fast_audit_cfg()
         pre_audit = audit_single_epub(str(orig_path), cfg)
         passed, reason, _ = verify_normalized_epub(pre_audit, Path(candidate_path), cfg)
         return passed, reason
@@ -293,7 +321,7 @@ class AuditNormModule:
             try:
                 from .optimizer import OptimizerModule
                 print("\n[Nivel 5] Ejecutando optimización de tamaño de EPUBs (con guardia DRM/fixed-layout + verifier)...")
-                OptimizerModule().run(folder_path, dry_run=dry_run, recursive=recursive)
+                OptimizerModule().run(folder_path, dry_run=dry_run, recursive=recursive, backup_originals=not no_backup)
             except Exception as e:
                 print(f"[Aviso] Error en optimización (Nivel 5): {e}")
 

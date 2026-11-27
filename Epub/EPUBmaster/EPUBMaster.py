@@ -8,7 +8,7 @@ from typing import Optional, Tuple, Dict, Any, List
 
 from epub_modules.utils import (
     logger, get_system_language, clear_screen, print_banner,
-    input_path, load_config, save_config, metadata_cache
+    input_path, load_config, save_config, metadata_cache, find_epub_files_with_sizes
 )
 from epub_modules.renamer import RenamerModule
 from epub_modules.optimizer import OptimizerModule
@@ -83,7 +83,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "opt_a": "Auditar biblioteca",
         "opt_a_d": "Solo lectura · 81 reglas · Panel HTML + CSV",
         "opt_n": "Normalizar biblioteca",
-        "opt_n_d": "Niveles L1-L4 · ORIGINAL/ o directo + anti-regresión",
+        "opt_n_d": "Niveles L1-L5 · ORIGINAL/ o directo + anti-regresión",
         "sec_ctrl": "▸ CONTROL Y CONFIGURACIÓN",
         "enable": "Activar",
         "disable": "Desactivar",
@@ -96,6 +96,15 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "press_enter": "\nPresiona ENTER para volver al menú...",
         "invalid": "Opción no válida. Enter para continuar...",
         "bye": "¡Hasta luego!",
+        "cfg_banner": "EPUB MASTER SUITE - CONFIGURACIÓN",
+        "cfg_intro": "Por favor, selecciona la carpeta donde tienes tu biblioteca de libros.",
+        "cfg_prompt": "Ruta de la carpeta (Enter para actual): ",
+        "audit_prompt": "Perfil de auditoría ([F]ast rápido / [D]eep completo, Enter=Fast): ",
+        "sim_toggled_on": "\nModo Simulación ACTIVADO.\nLas operaciones mostrarán lo que harían SIN modificar ningún archivo.",
+        "sim_toggled_off": "\nModo Simulación DESACTIVADO (las operaciones aplicarán cambios reales).",
+        "rec_toggled_on": "\nEscaneo recursivo ACTIVADO (incluye subcarpetas).",
+        "rec_toggled_off": "\nEscaneo recursivo DESACTIVADO (solo carpeta raíz).",
+        "interrupt": "\n\nSalida forzada por el usuario.",
     },
     "en": {
         "title": "EPUB MASTER SUITE  ·  Management, Audit & Normalization",
@@ -126,7 +135,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "opt_a": "Audit library",
         "opt_a_d": "Read-only · 81 rules · HTML + CSV dashboard",
         "opt_n": "Normalize library",
-        "opt_n_d": "Levels L1-L4 · ORIGINAL/ or direct + anti-regression",
+        "opt_n_d": "Levels L1-L5 · ORIGINAL/ or direct + anti-regression",
         "sec_ctrl": "▸ CONTROL & SETTINGS",
         "enable": "Enable",
         "disable": "Disable",
@@ -139,6 +148,15 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "press_enter": "\nPress ENTER to return to menu...",
         "invalid": "Invalid option. Press ENTER to continue...",
         "bye": "Goodbye!",
+        "cfg_banner": "EPUB MASTER SUITE - CONFIGURATION",
+        "cfg_intro": "Please select the folder containing your EPUB library.",
+        "cfg_prompt": "Folder path (Enter for current directory): ",
+        "audit_prompt": "Audit profile ([F]ast quick / [D]eep full, Enter=Fast): ",
+        "sim_toggled_on": "\nSimulation mode ENABLED.\nOperations will preview changes WITHOUT modifying any files.",
+        "sim_toggled_off": "\nSimulation mode DISABLED (operations will apply real changes).",
+        "rec_toggled_on": "\nRecursive scan ENABLED (includes subfolders).",
+        "rec_toggled_off": "\nRecursive scan DISABLED (root folder only).",
+        "interrupt": "\n\nInterrupted by user.",
     },
 }
 
@@ -165,9 +183,9 @@ class EPUBMasterApp:
 
     def select_folder(self) -> None:
         clear_screen()
-        print_banner("EPUB MASTER SUITE - CONFIGURACIÓN")
-        print("Por favor, selecciona la carpeta donde tienes tu biblioteca de libros.")
-        self.folder_path = input_path("Ruta de la carpeta (Enter para actual): ")
+        print_banner(self._t("cfg_banner"))
+        print(self._t("cfg_intro"))
+        self.folder_path = input_path(self._t("cfg_prompt"))
         logger.set_folder(self.folder_path)
         self._invalidate_cache()
 
@@ -181,18 +199,23 @@ class EPUBMasterApp:
 
     def _render_header(self) -> None:
         w = 72
-        dry_pill = _UI.badge(self._t("sim_on"), _UI.YELLOW) if self.dry_run else _UI.badge(self._t("real_mode"), _UI.GREEN)
-        rec_pill = _UI.badge(self._t("rec_yes"), _UI.CYAN) if self.recursive else _UI.badge(self._t("rec_no"), _UI.GRAY)
+        dry_txt = self._t("sim_on") if self.dry_run else self._t("real_mode")
+        rec_txt = self._t("rec_yes") if self.recursive else self._t("rec_no")
+        dry_pill = _UI.badge(dry_txt, _UI.YELLOW) if self.dry_run else _UI.badge(dry_txt, _UI.GREEN)
+        rec_pill = _UI.badge(rec_txt, _UI.CYAN) if self.recursive else _UI.badge(rec_txt, _UI.GRAY)
         folder_disp = str(self.folder_path or "")
         if len(folder_disp) > 54:
             folder_disp = "..." + folder_disp[-51:]
+
+        status_visible_len = 2 + 11 + 1 + (len(dry_txt) + 2) + 2 + (len(rec_txt) + 2)
+        status_pad = " " * max(1, w - status_visible_len)
 
         print(f"{_UI.CYAN}╔{'═' * w}╗{_UI.RESET}")
         title = self._t("title")
         print(f"{_UI.CYAN}║{_UI.RESET}{_UI.BOLD}{_UI.WHITE}{title.center(w)}{_UI.RESET}{_UI.CYAN}║{_UI.RESET}")
         print(f"{_UI.CYAN}╠{'═' * w}╣{_UI.RESET}")
         print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}{self._t('library'):<11}{_UI.RESET} {_UI.WHITE}{folder_disp:<57}{_UI.RESET} {_UI.CYAN}║{_UI.RESET}")
-        print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}{self._t('status'):<11}{_UI.RESET} {dry_pill}  {rec_pill}")
+        print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}{self._t('status'):<11}{_UI.RESET} {dry_pill}  {rec_pill}{status_pad}{_UI.CYAN}║{_UI.RESET}")
         print(f"{_UI.CYAN}╚{'═' * w}╝{_UI.RESET}")
 
     def _render_diag_panel(self, stats_rename, stats_dupe, stats_lang, stats_opt) -> None:
@@ -220,11 +243,14 @@ class EPUBMasterApp:
         clear_screen()
         self._render_header()
         print(f"\n{_UI.DIM}  {self._t('analyzing')}{_UI.RESET}", end="\r")
+        # Un solo os.scandir() compartido (incluye tamaños sin stat() extra -> ~50x más rápido en Windows)
+        epub_sizes = find_epub_files_with_sizes(self.folder_path, recursive=self.recursive)
+        epubs = [p for p, _ in epub_sizes]
         with ThreadPoolExecutor(max_workers=4) as _ex:
-            _f1 = _ex.submit(self.renamer.analyze, self.folder_path, None, self.recursive)
-            _f2 = _ex.submit(self.dupe_finder.analyze, self.folder_path, None, self.recursive)
-            _f3 = _ex.submit(self.cleaner.analyze, self.folder_path, None, self.recursive)
-            _f4 = _ex.submit(self.optimizer.analyze, self.folder_path, 2.0, self.recursive)
+            _f1 = _ex.submit(self.renamer.analyze, self.folder_path, None, self.recursive, epubs)
+            _f2 = _ex.submit(self.dupe_finder.analyze, self.folder_path, None, self.recursive, epubs)
+            _f3 = _ex.submit(self.cleaner.analyze, self.folder_path, None, self.recursive, epubs)
+            _f4 = _ex.submit(self.optimizer.analyze, self.folder_path, 2.0, self.recursive, None, epub_sizes)
             stats_rename = _f1.result()
             stats_dupe   = _f2.result()
             stats_lang   = _f3.result()
@@ -284,7 +310,7 @@ class EPUBMasterApp:
                 elif choice == '5':
                     self.stats.run(self.folder_path, recursive=self.recursive)
                 elif choice == 'A':
-                    prof = input("Perfil de auditoría ([F]ast rápido / [D]eep completo, Enter=Fast): ").strip().lower()
+                    prof = input(self._t("audit_prompt")).strip().lower()
                     profile = "deep" if prof.startswith("d") else "fast"
                     self.audit_norm.run_audit(self.folder_path, profile=profile, recursive=self.recursive)
                 elif choice == 'N':
@@ -313,10 +339,7 @@ class EPUBMasterApp:
                     self._invalidate_cache()
                 elif choice == '6':
                     self.dry_run = not self.dry_run
-                    estado = "ACTIVADO" if self.dry_run else "DESACTIVADO"
-                    print(f"\nModo Simulación {estado}.")
-                    if self.dry_run:
-                        print("Las operaciones mostrarán lo que harían SIN modificar ningún archivo.")
+                    print(self._t("sim_toggled_on") if self.dry_run else self._t("sim_toggled_off"))
                 elif choice == '7':
                     self.renamer.restore_originals(self.folder_path, dry_run=self.dry_run)
                     self._invalidate_cache()
@@ -324,25 +347,24 @@ class EPUBMasterApp:
                     self.recursive = not self.recursive
                     self.config['recursive_scan'] = self.recursive
                     save_config(self.config)
-                    estado = "ACTIVADO (incluye subcarpetas)" if self.recursive else "DESACTIVADO (solo raíz)"
-                    print(f"\nEscaneo recursivo {estado}.")
+                    print(self._t("rec_toggled_on") if self.recursive else self._t("rec_toggled_off"))
                     self._invalidate_cache()
                 elif choice == '9':
                     self.select_folder()
                 elif choice == '0':
-                    print("¡Hasta luego!")
+                    print(self._t("bye"))
                     metadata_cache.save()
                     logger.close()
                     sys.exit(0)
                 else:
-                    input("Opción no válida. Enter para continuar...")
+                    input(self._t("invalid"))
                     continue
             except Exception as e:
                 logger.log(f"Error inesperado en la opción {choice}: {e}")
-                print(f"\n[Error inesperado] {e}")
+                print(f"\n[Error] {e}")
 
             if choice in ['1', '2', '3', '4', '5', '6', '7', '8', 'A', 'N']:
-                input("\nPresiona ENTER para volver al menú...")
+                input(self._t("press_enter"))
 
     def run_cli_action(
         self,
@@ -399,7 +421,7 @@ class EPUBMasterApp:
 
             self.show_menu()
         except KeyboardInterrupt:
-            print("\n\nSalida forzada por el usuario.")
+            print(self._t("interrupt"))
             metadata_cache.save()
             logger.close()
             sys.exit(0)

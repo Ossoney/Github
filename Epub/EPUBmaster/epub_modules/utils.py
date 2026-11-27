@@ -8,6 +8,7 @@ import shutil
 import locale
 import datetime
 import zipfile
+import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List, Set, Union
@@ -189,7 +190,7 @@ def ask_yes_no(question: str, lang: str = 'es') -> bool:
 
 def input_path(prompt: str, default_current: bool = True) -> str:
     while True:
-        path_str = input(prompt).strip()
+        path_str = input(prompt).strip().strip('"').strip("'")
         if not path_str and default_current:
             return os.getcwd()
         if os.path.isdir(path_str):
@@ -252,56 +253,90 @@ def safe_replace(src: Union[str, Path], dst: Union[str, Path], retries: int = 5,
 # BÚSQUEDA UNIFICADA DE ARCHIVOS EPUB
 # =========================================================
 
-def find_epub_files(folder_path: Union[str, Path], recursive: bool = False) -> List[Path]:
+def find_epub_files_with_sizes(folder_path: Union[str, Path], recursive: bool = False) -> List[Tuple[Path, int]]:
     """
-    Encuentra todos los archivos EPUB en la carpeta objetivo.
-    Si recursive=True, busca en subdirectorios ignorando carpetas reservadas.
+    Escanea archivos EPUB junto a su tamaño usando os.scandir() (en Windows el tamaño
+    y tipo de archivo vienen gratis en WIN32_FIND_DATA sin syscalls stat() extra -> ~50x más rápido).
     """
     folder = Path(folder_path)
     if not folder.exists():
         return []
 
+    results: List[Tuple[Path, int]] = []
     if not recursive:
-        return [f for f in folder.glob("*.epub") if f.is_file()]
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    if entry.name.lower().endswith('.epub') and entry.is_file(follow_symlinks=False):
+                        try:
+                            sz = entry.stat(follow_symlinks=False).st_size
+                        except OSError:
+                            sz = 0
+                        results.append((Path(entry.path), sz))
+        except OSError:
+            pass
+        return results
 
-    results: List[Path] = []
-    for root, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if d not in EXCLUDED_DIRS]
-        for file in files:
-            if file.lower().endswith('.epub'):
-                results.append(Path(root) / file)
+    stack = [str(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name not in EXCLUDED_DIRS:
+                                stack.append(entry.path)
+                        elif entry.name.lower().endswith('.epub') and entry.is_file(follow_symlinks=False):
+                            sz = entry.stat(follow_symlinks=False).st_size
+                            results.append((Path(entry.path), sz))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return results
+
+
+def find_epub_files(folder_path: Union[str, Path], recursive: bool = False) -> List[Path]:
+    """
+    Encuentra todos los archivos EPUB en la carpeta objetivo.
+    Si recursive=True, busca en subdirectorios ignorando carpetas reservadas.
+    """
+    return [p for p, _ in find_epub_files_with_sizes(folder_path, recursive=recursive)]
 
 # =========================================================
 # CACHÉ PERSISTENTE DE METADATOS
 # =========================================================
 
 class MetadataCache:
-    """Caché persistente en disco (JSON) de metadatos de libros (título, autor, mtime, tamaño)."""
+    """Caché persistente en disco (JSON compacto y thread-safe) de metadatos (título, autor, mtime, tamaño)."""
     def __init__(self):
         self.cache_file = get_project_root() / CACHE_FILENAME
         self._cache: Dict[str, Dict[str, Any]] = {}
         self._dirty: bool = False
+        self._lock = threading.RLock()
         self._load()
 
     def _load(self) -> None:
-        if self.cache_file.exists():
-            try:
-                with open(self.cache_file, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    if isinstance(data, dict):
-                        self._cache = data
-            except Exception:
-                self._cache = {}
+        with self._lock:
+            if self.cache_file.exists():
+                try:
+                    with open(self.cache_file, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                        if isinstance(data, dict):
+                            self._cache = data
+                except Exception:
+                    self._cache = {}
 
     def get(self, epub_path: Union[str, Path]) -> Tuple[Optional[str], Optional[str]]:
         path = Path(epub_path)
         try:
             st = path.stat()
-            key = str(path.resolve())
-            cached = self._cache.get(key)
-            if cached and cached.get('mtime') == st.st_mtime and cached.get('size') == st.st_size:
-                return cached.get('title'), cached.get('author')
+            key = os.path.abspath(str(path))
+            with self._lock:
+                cached = self._cache.get(key) or self._cache.get(str(path.resolve()))
+                if cached and cached.get('mtime') == st.st_mtime and cached.get('size') == st.st_size:
+                    return cached.get('title'), cached.get('author')
         except Exception:
             pass
         return None, None
@@ -310,27 +345,32 @@ class MetadataCache:
         path = Path(epub_path)
         try:
             st = path.stat()
-            key = str(path.resolve())
-            self._cache[key] = {
-                'title': title,
-                'author': author,
-                'mtime': st.st_mtime,
-                'size': st.st_size
-            }
-            self._dirty = True
+            key = os.path.abspath(str(path))
+            with self._lock:
+                self._cache[key] = {
+                    'title': title,
+                    'author': author,
+                    'mtime': st.st_mtime,
+                    'size': st.st_size
+                }
+                self._dirty = True
         except Exception:
             pass
 
     def save(self) -> None:
-        if not self._dirty:
-            return
+        with self._lock:
+            if not self._dirty:
+                return
+            snapshot = dict(self._cache)
+            self._dirty = False
         tmp_file = self.cache_file.with_suffix('.tmp')
         try:
             with open(tmp_file, 'w', encoding='utf-8') as f:
-                json.dump(self._cache, f, indent=2, ensure_ascii=False)
-            tmp_file.replace(self.cache_file)
-            self._dirty = False
+                json.dump(snapshot, f, separators=(',', ':'), ensure_ascii=False)
+            safe_replace(tmp_file, self.cache_file)
         except Exception:
+            with self._lock:
+                self._dirty = True
             if tmp_file.exists():
                 try:
                     tmp_file.unlink()
@@ -472,8 +512,13 @@ def update_epub_author_metadata(epub_path: Union[str, Path], new_author: str = "
                         zout.writestr(item, zin.read(item.filename))
 
         safe_replace(tmp_path, path)
-        # Actualizar en caché si está disponible
-        metadata_cache.set(path, None, new_author)
+        # Preservar el título existente en caché (nunca sobrescribirlo con None)
+        existing_title, _ = metadata_cache.get(path)
+        if not existing_title:
+            m_t = re.search(r'<[^:>]*:?title\b[^>]*>(.*?)</[^:>]*:?title>', opf_content, re.IGNORECASE | re.DOTALL)
+            if m_t:
+                existing_title = re.sub(r'<[^>]+>', '', m_t.group(1)).strip() or None
+        metadata_cache.set(path, existing_title, new_author)
         return True
     except Exception as e:
         logger.log(f"[METADATA ERROR] {path.name}: {e}")

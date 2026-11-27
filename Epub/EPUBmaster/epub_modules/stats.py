@@ -6,7 +6,7 @@ from typing import Optional, Tuple, Dict, Any, List, Set, Union
 
 from .utils import (
     logger, print_banner, get_epub_metadata_cached,
-    EXCLUDED_DIRS, find_epub_files, load_config
+    EXCLUDED_DIRS, find_epub_files_with_sizes, load_config
 )
 
 # =========================================================
@@ -49,14 +49,8 @@ class StatsModule:
         folder = Path(folder_path)
         print_banner("ESTADÍSTICAS DE BIBLIOTECA")
 
-        files_list = find_epub_files(folder, recursive=is_rec)
-        epubs = []
-        for full_path in files_list:
-            try:
-                size = full_path.stat().st_size
-            except OSError:
-                size = 0
-            epubs.append({'path': full_path, 'name': full_path.name, 'size': size})
+        files_with_sizes = find_epub_files_with_sizes(folder, recursive=is_rec)
+        epubs = [{'path': full_path, 'name': full_path.name, 'size': size} for full_path, size in files_with_sizes]
 
         total = len(epubs)
         if total == 0:

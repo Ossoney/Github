@@ -91,10 +91,11 @@ class LangCleanerModule:
 
         return total_scanned, lang_groups
 
-    def analyze(self, folder_path: Union[str, Path], limit: Optional[int] = None, recursive: Optional[bool] = None) -> Dict[str, Any]:
-        cfg = load_config()
-        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
-        epubs = find_epub_files(folder_path, recursive=is_rec)
+    def analyze(self, folder_path: Union[str, Path], limit: Optional[int] = None, recursive: Optional[bool] = None, epubs: Optional[List[Path]] = None) -> Dict[str, Any]:
+        if epubs is None:
+            cfg = load_config()
+            is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
+            epubs = find_epub_files(folder_path, recursive=is_rec)
         total = len(epubs)
 
         found_count = 0

@@ -159,14 +159,15 @@ class RenamerModule:
 
         return new_name + ".epub"
 
-    def analyze(self, folder_path: Union[str, Path], limit: Optional[int] = None, recursive: Optional[bool] = None) -> Dict[str, Any]:
+    def analyze(self, folder_path: Union[str, Path], limit: Optional[int] = None, recursive: Optional[bool] = None, epubs: Optional[List[Path]] = None) -> Dict[str, Any]:
         """
         Analiza la carpeta y cuenta cuántos archivos necesitan renombrado.
         Retorna: dict con estadísticas
         """
-        cfg = load_config()
-        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
-        epubs = find_epub_files(folder_path, recursive=is_rec)
+        if epubs is None:
+            cfg = load_config()
+            is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
+            epubs = find_epub_files(folder_path, recursive=is_rec)
         total = len(epubs)
         needs_rename = 0
 
@@ -307,10 +308,21 @@ class RenamerModule:
                             if dry_run:
                                 logger.log(f"Simulacion: ya correcto, actualizar OPF a VV.AA.: {f.name}")
                             else:
+                                try:
+                                    rel_v = f.resolve().relative_to(folder.resolve())
+                                except ValueError:
+                                    rel_v = Path(f.name)
+                                b_dest = original_path / rel_v
+                                if not b_dest.exists():
+                                    b_dest.parent.mkdir(parents=True, exist_ok=True)
+                                    shutil.copy2(str(f), str(b_dest))
                                 vvaa_to_update.append(f)
                         else:
                             logger.file_only(f"Already correct: {f.name}")
                     else:
+                        if dest.exists() and dest.resolve() != f.resolve():
+                            logger.log(f"Skip collision (dest exists): {f.name} -> {new_name}")
+                            continue
                         if dry_run:
                             vvaa_note = " y actualizar metadatos OPF a 'VV.AA.'" if is_various else ""
                             print(f"\n  [SIMULACIÓN] Renombrar: '{f.name}' → '{new_name}' (backup en {CARPETA_ORIGINAL}/){vvaa_note}")

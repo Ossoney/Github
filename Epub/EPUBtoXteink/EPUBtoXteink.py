@@ -215,6 +215,8 @@ TEXTS = {
         'MENU_3':         " [3] Cambiar Carpeta de Trabajo",
         'MENU_4':         " [4] Cambiar Modelo de Dispositivo",
         'MENU_5':         " [5] Optimizar Imágenes para Fondos de Pantalla (X3/X4/X4p)",
+        'MENU_6_ON':      " [6] Escaneo Recursivo: SÍ (incluye subcarpetas)",
+        'MENU_6_OFF':     " [6] Escaneo Recursivo: NO (solo carpeta raíz)",
         'MENU_0':         " [0] Salir",
         'SELECT_OPTION':  "\nSelecciona una opción: ",
         'PRESS_ENTER':    "\nPresiona ENTER para volver al menú...",
@@ -325,6 +327,8 @@ TEXTS = {
         'MENU_3':         " [3] Change Working Folder",
         'MENU_4':         " [4] Change Device Model",
         'MENU_5':         " [5] Optimize Images for Wallpapers (X3/X4/X4p)",
+        'MENU_6_ON':      " [6] Recursive Scan: YES (includes subfolders)",
+        'MENU_6_OFF':     " [6] Recursive Scan: NO (root folder only)",
         'MENU_0':         " [0] Exit",
         'SELECT_OPTION':  "\nSelect an option: ",
         'PRESS_ENTER':    "\nPress ENTER to return to the menu...",
@@ -428,8 +432,11 @@ def format_duration(seconds: float) -> str:
 # =========================================================
 
 class XteinkOptimizerApp:
-    def __init__(self, T: dict):
+    EXCLUDED_DIRS = {'ORIGINAL', 'DOUBT', 'QUARANTINE', 'POSIBLES_DUPLICADOS', '_BORRADOS_IDIOMA', '.git'}
+
+    def __init__(self, T: dict, lang: str = None):
         self.T = T
+        self.lang = lang or get_ui_language()
         saved_config = load_config()
 
         # Ruta por defecto desde config o directorio actual
@@ -440,6 +447,7 @@ class XteinkOptimizerApp:
             self.folder_path = os.getcwd()
 
         self.dry_run = False
+        self.recursive = bool(saved_config.get('recursive_scan', True))
 
         # Perfil de dispositivo desde config o por defecto 'X4p'
         saved_device = saved_config.get('device_name', 'X4p')
@@ -1005,17 +1013,33 @@ class XteinkOptimizerApp:
             return "0.0%"
         return f"{pct:+.1f}%"
 
-    def _move_to_original(self, file_path: Path, stats=None):
-        """Traslada el archivo original procesado a la subcarpeta ORIGINAL/."""
+    def _get_original_rel(self, file_path: Path, base_root: Path = None) -> Path:
+        """Calcula la ruta relativa dentro de ORIGINAL/ preservando el árbol de subcarpetas."""
+        if base_root is not None and base_root.is_dir():
+            try:
+                return file_path.resolve().relative_to(base_root.resolve())
+            except ValueError:
+                pass
+        return Path(file_path.name)
+
+    def _move_to_original(self, file_path: Path, stats=None, base_root: Path = None):
+        """
+        Traslada el archivo original procesado a ORIGINAL/ preservando el árbol exacto
+        de subcarpetas respecto a base_root (si es carpeta), sin sobrescribir copias previas.
+        """
         T = self.T
-        if file_path.parent.name.upper() == 'ORIGINAL':
+        if 'ORIGINAL' in {p.upper() for p in file_path.parts[:-1]}:
             return
         try:
-            dest_dir = file_path.parent / 'ORIGINAL'
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            dest_path = dest_dir / file_path.name
-            shutil.move(str(file_path), str(dest_path))
-            print(T['MOVED_OK'].format(file_path.name))
+            root_for_orig = base_root.resolve() if (base_root is not None and base_root.is_dir()) else file_path.parent.resolve()
+            rel = self._get_original_rel(file_path, base_root)
+            dest_path = root_for_orig / 'ORIGINAL' / rel
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            if not dest_path.exists():
+                shutil.move(str(file_path), str(dest_path))
+            else:
+                file_path.unlink(missing_ok=True)
+            print(T['MOVED_OK'].format(str(rel)))
             if stats is not None:
                 stats['moved'] += 1
         except Exception as e:
@@ -1084,15 +1108,16 @@ class XteinkOptimizerApp:
     # ----------------------------------------------------------
     # PIPELINE PRINCIPAL: 1 EPUB
     # ----------------------------------------------------------
-    def process_single_epub(self, epub, current=1, total=1, stats=None):
+    def process_single_epub(self, epub, current=1, total=1, stats=None, base_root=None):
         """Orquesta la extracción, multiprocesamiento, split y reempaquetado de 1 epub."""
         T = self.T
         orig_size = epub.stat().st_size if epub.exists() else 0
 
         if self.dry_run:
             print(T['SIM_EPUB'].format(current, total, epub.name))
-            if epub.parent.name.upper() != 'ORIGINAL':
-                print(T['SIM_MOVE'].format(epub.name))
+            if 'ORIGINAL' not in {p.upper() for p in epub.parts[:-1]}:
+                rel_sim = self._get_original_rel(epub, base_root)
+                print(T['SIM_MOVE'].format(str(rel_sim)))
             if stats is not None:
                 stats['analyzed']   += 1
                 stats['orig_bytes'] += orig_size
@@ -1173,22 +1198,32 @@ class XteinkOptimizerApp:
                 self._patch_ncx(temp_dir, opf_modifier_queue)
                 self._patch_nav(temp_dir, opf_modifier_queue)
 
-                # 5. Empaquetar respetando el estándar EPUB (mimetype primero y sin compresión)
+                # 5. Empaquetar respetando el estándar EPUB (escritura atómica vía .tmp)
                 out_name = f"{epub.stem}_{self.device_name}.epub"
                 out_path = epub.parent / out_name
+                tmp_out  = epub.parent / f".{out_name}.tmp"
 
-                with zipfile.ZipFile(out_path, 'w', zipfile.ZIP_DEFLATED) as zf:
-                    mimetype_path = os.path.join(temp_dir, 'mimetype')
-                    if os.path.exists(mimetype_path):
-                        zf.write(mimetype_path, 'mimetype', compress_type=zipfile.ZIP_STORED)
+                try:
+                    with zipfile.ZipFile(tmp_out, 'w', zipfile.ZIP_DEFLATED) as zf:
+                        mimetype_path = os.path.join(temp_dir, 'mimetype')
+                        if os.path.exists(mimetype_path):
+                            zf.write(mimetype_path, 'mimetype', compress_type=zipfile.ZIP_STORED)
 
-                    for root, _, files in os.walk(temp_dir):
-                        for file in files:
-                            if file == 'mimetype' and root == temp_dir:
-                                continue
-                            file_path = os.path.join(root, file)
-                            arcname   = os.path.relpath(file_path, temp_dir)
-                            zf.write(file_path, arcname)
+                        for root, _, files in os.walk(temp_dir):
+                            for file in files:
+                                if file == 'mimetype' and root == temp_dir:
+                                    continue
+                                file_path = os.path.join(root, file)
+                                arcname   = os.path.relpath(file_path, temp_dir)
+                                zf.write(file_path, arcname)
+                    os.replace(str(tmp_out), str(out_path))
+                except Exception:
+                    if tmp_out.exists():
+                        try:
+                            tmp_out.unlink()
+                        except OSError:
+                            pass
+                    raise
 
                 new_size = out_path.stat().st_size
                 delta_str = self._format_pct_delta(orig_size, new_size)
@@ -1199,8 +1234,8 @@ class XteinkOptimizerApp:
                 if stats is not None:
                     self._record_size_stat(stats, orig_size, new_size)
 
-                # 6. Trasladar original a la carpeta ORIGINAL/
-                self._move_to_original(epub, stats)
+                # 6. Trasladar original a ORIGINAL/ preservando árbol de subcarpetas
+                self._move_to_original(epub, stats, base_root=base_root)
 
             except Exception as e:
                 print(T['PROC_ERROR'].format(epub.name, e))
@@ -1235,12 +1270,22 @@ class XteinkOptimizerApp:
         suffix = f"_{self.device_name}"
 
         image_exts = ('.jpg', '.jpeg', '.png', '.bmp', '.webp', '.gif')
-        images = sorted(
-            f for f in path.iterdir()
-            if f.is_file()
-            and f.suffix.lower() in image_exts
-            and not f.stem.endswith(('_X3', '_X4', '_X4p'))
-        )
+        if self.recursive:
+            found_imgs = []
+            for root_dir, dirnames, filenames in os.walk(path):
+                dirnames[:] = [d for d in dirnames if d not in self.EXCLUDED_DIRS]
+                for fname in filenames:
+                    f = Path(root_dir) / fname
+                    if f.suffix.lower() in image_exts and not f.stem.endswith(('_X3', '_X4', '_X4p')):
+                        found_imgs.append(f)
+            images = sorted(found_imgs)
+        else:
+            images = sorted(
+                f for f in path.iterdir()
+                if f.is_file()
+                and f.suffix.lower() in image_exts
+                and not f.stem.endswith(('_X3', '_X4', '_X4p'))
+            )
 
         if not images:
             print(T['NO_IMAGES'])
@@ -1306,7 +1351,7 @@ class XteinkOptimizerApp:
                 ))
 
                 self._record_size_stat(stats, orig_size, new_size)
-                self._move_to_original(img_path, stats)
+                self._move_to_original(img_path, stats, base_root=path)
 
             except Exception as e:
                 stats['errors'] += 1
@@ -1351,12 +1396,10 @@ class XteinkOptimizerApp:
                 print(T['INVALID_PATH'])
             return
 
-        excluded_dirs = {'ORIGINAL', 'DOUBT', 'QUARANTINE', 'POSIBLES_DUPLICADOS', '_BORRADOS_IDIOMA', '.git'}
-        is_recursive = getattr(self, 'recursive', load_config().get('recursive_scan', True))
-        if is_recursive:
+        if self.recursive:
             found_epubs = []
             for root_dir, dirnames, filenames in os.walk(path):
-                dirnames[:] = [d for d in dirnames if d not in excluded_dirs]
+                dirnames[:] = [d for d in dirnames if d not in self.EXCLUDED_DIRS]
                 for fname in filenames:
                     if fname.lower().endswith('.epub'):
                         p_ep = Path(root_dir) / fname
@@ -1380,7 +1423,7 @@ class XteinkOptimizerApp:
         start_time = time.time()
 
         for idx, epub in enumerate(epubs, start=1):
-            self.process_single_epub(epub, current=idx, total=total, stats=stats)
+            self.process_single_epub(epub, current=idx, total=total, stats=stats, base_root=path)
 
         stats['elapsed'] = time.time() - start_time
         self._print_summary(stats)
@@ -1413,15 +1456,13 @@ class XteinkOptimizerApp:
             print(T['ACTIVE_DEVICE'].format(self.device_name, self.max_width, self.max_height))
 
             sim_label = T['SIM_LABEL'] if self.dry_run else ""
-            is_rec = getattr(self, 'recursive', load_config().get('recursive_scan', True))
-            rec_lbl = ("SÍ (incluye subcarpetas)" if is_rec else "NO (solo raíz)") if self.lang == 'es' else ("YES (includes subfolders)" if is_rec else "NO (root only)")
             print(T['ACTIONS_HEADER'].format(sim_label))
             print(T['MENU_1'])
             print(T['MENU_2_ON'] if self.dry_run else T['MENU_2_OFF'])
             print(T['MENU_3'])
             print(T['MENU_4'])
             print(T['MENU_5'])
-            print(f" [6] {'Alternar escaneo recursivo' if self.lang == 'es' else 'Toggle recursive scan'} ({rec_lbl})")
+            print(T['MENU_6_ON'] if self.recursive else T['MENU_6_OFF'])
             print(T['MENU_0'])
 
             choice = input(T['SELECT_OPTION']).strip()
@@ -1440,7 +1481,7 @@ class XteinkOptimizerApp:
                 self.run_wallpaper_optimization()
                 input(T['PRESS_ENTER'])
             elif choice == '6':
-                self.recursive = not getattr(self, 'recursive', load_config().get('recursive_scan', True))
+                self.recursive = not self.recursive
                 save_config({'recursive_scan': self.recursive})
             elif choice == '0':
                 print(T['EXIT_MSG'])
@@ -1484,12 +1525,15 @@ def main():
     parser.add_argument("path", nargs="?", default=None, help="Ruta a una carpeta de EPUBs o a un archivo .epub individual.")
     parser.add_argument("--device", "-d", choices=["X3", "X4", "X4p"], default=None, help="Modelo objetivo (X3, X4, X4p).")
     parser.add_argument("--dry-run", action="store_true", help="Ejecutar en modo simulación sin modificar archivos.")
+    parser.add_argument("--no-recursive", action="store_true", help="Solo carpeta raíz (sin subcarpetas).")
 
     args = parser.parse_args()
 
     lang = get_ui_language()
     T = TEXTS[lang]
-    app = XteinkOptimizerApp(T)
+    app = XteinkOptimizerApp(T, lang=lang)
+    if args.no_recursive:
+        app.recursive = False
 
     # Modo CLI no interactivo si se pasa argumento de ruta
     if args.path:

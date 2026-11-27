@@ -1,4 +1,5 @@
 import re
+import shutil
 import unicodedata
 from pathlib import Path
 from difflib import SequenceMatcher
@@ -122,23 +123,39 @@ def _check_version_only_difference(group_items: List[Dict[str, Any]]) -> Tuple[O
 # DETECCIÓN DE ORIENTACIÓN (AUTOR - TÍTULO vs TÍTULO - AUTOR)
 # =========================================================
 
-def _detect_orientation_and_suggest_fix(f: Path, part_a: str, part_b: str) -> Tuple[bool, Optional[str]]:
+def _detect_orientation_and_suggest_fix(f: Path, part_a: str, part_b: str, read_metadata: bool = True) -> Tuple[bool, Optional[str]]:
     """
     Determina si un libro tiene el nombre invertido (Título - Autor en vez de Autor - Título).
+    Evita abrir ZIPs innecesariamente cuando el formato 'Apellido, Nombre - Título' ya es inequívoco
+    o cuando read_metadata=False (diagnóstico rápido).
     Retorna: (is_inverted, nuevo_nombre_sugerido)
     """
-    title_meta, author_meta = get_epub_metadata_cached(f)
+    # Atajo O(1): si ya es 'Apellido, Nombre - Título' (coma clara a la izquierda, sin coma a la derecha)
+    # o 'VV.AA. - Título', no hace falta abrir el ZIP.
+    if (',' in part_a and ',' not in part_b) or _canonical_key(part_a) in ('vvaa', 'variosautores', 'antologia'):
+        return False, None
 
-    # 1. Validación con certeza mediante metadatos OPF
+    # Heurística estructural instantánea (si parte B tiene coma de apellido, nombre y parte A no)
+    if ',' in part_b and ',' not in part_a:
+        return True, f"{part_b.strip()} - {part_a.strip()}.epub"
+
+    norm_b = _canonical_key(part_b)
+    if norm_b in ('vvaa', 'variosautores', 'antologia') and _canonical_key(part_a) not in ('vvaa', 'variosautores', 'antologia'):
+        return True, f"VV.AA. - {part_a.strip()}.epub"
+
+    if not read_metadata:
+        return False, None
+
+    # Validación con certeza mediante metadatos OPF solo para nombres ambiguos sin coma
+    title_meta, author_meta = get_epub_metadata_cached(f)
     if title_meta and author_meta:
         norm_a = _normalize_words(part_a)
-        norm_b = _normalize_words(part_b)
+        norm_b_w = _normalize_words(part_b)
         norm_title = _normalize_words(title_meta)
         norm_author = _normalize_words(author_meta)
 
-        # Si parte A coincide con título y parte B coincide con autor -> Invertido
-        match_inverted = (norm_a and norm_a == norm_title) and (norm_b and norm_b == norm_author)
-        match_direct = (norm_a and norm_a == norm_author) and (norm_b and norm_b == norm_title)
+        match_inverted = (norm_a and norm_a == norm_title) and (norm_b_w and norm_b_w == norm_author)
+        match_direct = (norm_a and norm_a == norm_author) and (norm_b_w and norm_b_w == norm_title)
 
         if match_inverted and not match_direct:
             corrected_author = author_meta
@@ -147,18 +164,6 @@ def _detect_orientation_and_suggest_fix(f: Path, part_a: str, part_b: str) -> Tu
                 corrected_author = f"{parts[-1]}, {' '.join(parts[:-1])}"
             new_name = f"{corrected_author} - {title_meta}.epub"
             return True, new_name
-
-    # 2. Heurística estructural (si parte B tiene coma de apellido, nombre y parte A no)
-    if ',' in part_b and ',' not in part_a:
-        # Ejemplo: "Fundación - Asimov, Isaac"
-        new_name = f"{part_b.strip()} - {part_a.strip()}.epub"
-        return True, new_name
-
-    # Heurística para varios autores a la derecha
-    norm_b = _canonical_key(part_b)
-    if norm_b in ('vvaa', 'variosautores', 'antologia') and _canonical_key(part_a) not in ('vvaa', 'variosautores', 'antologia'):
-        new_name = f"VV.AA. - {part_a.strip()}.epub"
-        return True, new_name
 
     return False, None
 
@@ -192,7 +197,7 @@ class DupeFinderModule:
 
         return SequenceMatcher(None, t1_clean, t2_clean).ratio() >= threshold
 
-    def _find_duplicate_groups(self, epubs: List[Path], threshold: Optional[float] = None) -> List[List[Dict[str, Any]]]:
+    def _find_duplicate_groups(self, epubs: List[Path], threshold: Optional[float] = None, read_metadata: bool = True) -> List[List[Dict[str, Any]]]:
         if threshold is None:
             threshold = _get_similarity_threshold()
 
@@ -200,7 +205,7 @@ class DupeFinderModule:
         book_items = []
         for f in epubs:
             part_a, part_b = self._get_info(f.name)
-            is_inverted, suggested_fix = _detect_orientation_and_suggest_fix(f, part_a, part_b)
+            is_inverted, suggested_fix = _detect_orientation_and_suggest_fix(f, part_a, part_b, read_metadata=read_metadata)
             
             author_display = part_b if is_inverted else part_a
             title_display = part_a if is_inverted else part_b
@@ -267,33 +272,47 @@ class DupeFinderModule:
                     unmatched.extend(group_books)
 
             if len(unmatched) >= 2:
-                while unmatched:
-                    current = unmatched.pop(0)
-                    fuzzy_group = [current]
-                    i = 0
-                    while i < len(unmatched):
-                        candidate = unmatched[i]
-                        if self._compare_titles(current['clean_title'], candidate['clean_title'], threshold):
-                            fuzzy_group.append(candidate)
-                            unmatched.pop(i)
-                        else:
-                            i += 1
+                # Si un autor (ej. VV.AA., Corín Tellado, Clark Carrados) tiene muchos libros,
+                # sub-agrupar por prefijo de 3 caracteres del título canónico para evitar O(N²)
+                if len(unmatched) > 40:
+                    sub_buckets = defaultdict(list)
+                    for b in unmatched:
+                        ct = b['canon_title']
+                        sub_buckets[ct[:3] if len(ct) >= 3 else ct].append(b)
+                    bucket_lists = [bl for bl in sub_buckets.values() if len(bl) >= 2]
+                else:
+                    bucket_lists = [unmatched]
 
-                    if len(fuzzy_group) > 1:
-                        dupe_groups.append(fuzzy_group)
-                        for fb in fuzzy_group:
-                            grouped_files.add(fb['file'])
+                for blist in bucket_lists:
+                    while blist:
+                        current = blist.pop(0)
+                        fuzzy_group = [current]
+                        i = 0
+                        while i < len(blist):
+                            candidate = blist[i]
+                            if self._compare_titles(current['clean_title'], candidate['clean_title'], threshold):
+                                fuzzy_group.append(candidate)
+                                blist.pop(i)
+                            else:
+                                i += 1
+
+                        if len(fuzzy_group) > 1:
+                            dupe_groups.append(fuzzy_group)
+                            for fb in fuzzy_group:
+                                grouped_files.add(fb['file'])
 
         return dupe_groups
 
-    def analyze(self, folder_path: Union[str, Path], limit: Optional[int] = None, recursive: Optional[bool] = None) -> Dict[str, Any]:
-        cfg = load_config()
-        is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
-        epubs = find_epub_files(folder_path, recursive=is_rec)
+    def analyze(self, folder_path: Union[str, Path], limit: Optional[int] = None, recursive: Optional[bool] = None, epubs: Optional[List[Path]] = None) -> Dict[str, Any]:
+        if epubs is None:
+            cfg = load_config()
+            is_rec = recursive if recursive is not None else cfg.get('recursive_scan', False)
+            epubs = find_epub_files(folder_path, recursive=is_rec)
         total = len(epubs)
 
         sample = epubs[:limit] if limit and len(epubs) > limit else epubs
-        dupe_groups = self._find_duplicate_groups(sample)
+        # En el diagnóstico rápido del menú NO abrimos 76k ZIPs (read_metadata=False -> <0.5s)
+        dupe_groups = self._find_duplicate_groups(sample, read_metadata=False)
         found_groups = len(dupe_groups)
 
         if sample and len(sample) < total:
@@ -332,12 +351,23 @@ class DupeFinderModule:
         total_groups = len(dupe_groups)
         print(f"\nSe encontraron {total_groups} grupos de posibles duplicados o nombres invertidos.")
         dupes_dir = folder / CARPETA_DUPLICADOS
-        dupes_dir.mkdir(exist_ok=True)
+
+        def _move_to_dupes(src_file: Path) -> Path:
+            try:
+                rel_p = src_file.resolve().relative_to(folder.resolve())
+            except ValueError:
+                rel_p = Path(src_file.name)
+            dest = dupes_dir / rel_p
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists():
+                dest = dest.with_name(f"{dest.stem}_dup{dest.suffix}")
+            shutil.move(str(src_file), str(dest))
+            return rel_p
 
         manual_groups = []
         auto_count = 0
 
-        # Auto-resolución de versiones idénticas
+        # Auto-resolución de versiones idénticas (preservando árbol de subcarpetas)
         for group in dupe_groups:
             winner, losers = _check_version_only_difference(group)
             if winner and losers:
@@ -345,10 +375,9 @@ class DupeFinderModule:
                 print(f"   Conservar: {winner['file'].name}")
                 for loser in losers:
                     try:
-                        dest = dupes_dir / loser['file'].name
-                        loser['file'].rename(dest)
-                        logger.log(f"Auto-resolved version duplicate: {loser['file'].name} -> {CARPETA_DUPLICADOS}")
-                        print(f"   -> Movido a '{CARPETA_DUPLICADOS}/': {loser['file'].name}")
+                        rel_m = _move_to_dupes(loser['file'])
+                        logger.log(f"Auto-resolved version duplicate: {rel_m} -> {CARPETA_DUPLICADOS}/{rel_m}")
+                        print(f"   -> Movido a '{CARPETA_DUPLICADOS}/': {rel_m}")
                         auto_count += 1
                     except Exception as e:
                         print(f"   Error moviendo {loser['file'].name}: {e}")
@@ -432,13 +461,7 @@ class DupeFinderModule:
                 if 0 <= idx_sel < len(group):
                     item = group[idx_sel]
                     try:
-                        try:
-                            rel_dp = item['file'].resolve().relative_to(Path(folder_path).resolve())
-                        except ValueError:
-                            rel_dp = Path(item['file'].name)
-                        dest = dupes_dir / rel_dp
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        item['file'].rename(dest)
+                        rel_dp = _move_to_dupes(item['file'])
                         logger.log(f"Moved duplicate: {rel_dp} -> {CARPETA_DUPLICADOS}/{rel_dp}")
                         print(f"   -> Movido a '{CARPETA_DUPLICADOS}/': {rel_dp}")
                     except Exception as e:
