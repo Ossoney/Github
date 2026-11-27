@@ -17,6 +17,41 @@ from epub_modules.dupe_finder import DupeFinderModule
 from epub_modules.stats import StatsModule
 from epub_modules.audit_bridge import AuditNormModule
 
+
+class _UI:
+    """Estilos ANSI ligeros con soporte nativo en Windows Terminal / PowerShell / CMD."""
+    RESET = "\033[0m"
+    BOLD = "\033[1m"
+    DIM = "\033[2m"
+    CYAN = "\033[96m"
+    BLUE = "\033[94m"
+    GREEN = "\033[92m"
+    YELLOW = "\033[93m"
+    RED = "\033[91m"
+    MAGENTA = "\033[95m"
+    WHITE = "\033[97m"
+    GRAY = "\033[90m"
+
+    @staticmethod
+    def enable_windows_ansi() -> None:
+        if os.name == "nt":
+            os.system("")
+
+    @classmethod
+    def badge(cls, text: str, color: str) -> str:
+        return f"{cls.BOLD}{color}[{text}]{cls.RESET}"
+
+    @classmethod
+    def count_pill(cls, n: int) -> str:
+        if n == 0:
+            return f"{cls.GREEN}✓ {n:>6,}{cls.RESET}"
+        if n < 50:
+            return f"{cls.YELLOW}● {n:>6,}{cls.RESET}"
+        return f"{cls.RED}● {n:>6,}{cls.RESET}"
+
+
+_UI.enable_windows_ansi()
+
 class EPUBMasterApp:
     def __init__(self, folder_path: Optional[str] = None, dry_run: bool = False, recursive: Optional[bool] = None):
         self.lang = get_system_language()
@@ -50,27 +85,46 @@ class EPUBMasterApp:
         self._diag_cache = None
         self._diag_cache_time = 0
 
+    def _render_header(self) -> None:
+        w = 72
+        dry_pill = _UI.badge("SIMULACIÓN ACTIVA", _UI.YELLOW) if self.dry_run else _UI.badge("MODO REAL", _UI.GREEN)
+        rec_pill = _UI.badge("RECURSIVO: SÍ", _UI.CYAN) if self.recursive else _UI.badge("SOLO RAÍZ", _UI.GRAY)
+        folder_disp = str(self.folder_path or "")
+        if len(folder_disp) > 54:
+            folder_disp = "..." + folder_disp[-51:]
+
+        print(f"{_UI.CYAN}╔{'═' * w}╗{_UI.RESET}")
+        title = "EPUB MASTER SUITE  ·  Gestión, Auditoría y Normalización"
+        print(f"{_UI.CYAN}║{_UI.RESET}{_UI.BOLD}{_UI.WHITE}{title.center(w)}{_UI.RESET}{_UI.CYAN}║{_UI.RESET}")
+        print(f"{_UI.CYAN}╠{'═' * w}╣{_UI.RESET}")
+        print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}Biblioteca:{_UI.RESET} {_UI.WHITE}{folder_disp:<57}{_UI.RESET} {_UI.CYAN}║{_UI.RESET}")
+        print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}Estado:{_UI.RESET}     {dry_pill}  {rec_pill}")
+        print(f"{_UI.CYAN}╚{'═' * w}╝{_UI.RESET}")
+
+    def _render_diag_panel(self, stats_rename, stats_dupe, stats_lang, stats_opt) -> None:
+        w = 72
+        print(f"\n{_UI.BLUE}╭─{_UI.RESET} {_UI.BOLD}{_UI.BLUE}DIAGNÓSTICO RÁPIDO{_UI.RESET} {_UI.BLUE}{'─' * (w - 21)}╮{_UI.RESET}")
+        rows = [
+            ("Nombres",    stats_rename["needs_action"], stats_rename["description"]),
+            ("Duplicados", stats_dupe["needs_action"],   stats_dupe["description"]),
+            ("Idiomas",    stats_lang["needs_action"],   stats_lang["description"]),
+            ("Optimizar",  stats_opt["needs_action"],    stats_opt["description"]),
+        ]
+        for lbl, cnt, desc in rows:
+            print(f"{_UI.BLUE}│{_UI.RESET}  {_UI.WHITE}{lbl:<11}{_UI.RESET} {_UI.count_pill(cnt)}  {_UI.DIM}{desc}{_UI.RESET}")
+        print(f"{_UI.BLUE}╰{'─' * w}╯{_UI.RESET}")
+
     def run_diagnostics(self):
         now = time.time()
         if self._diag_cache and (now - self._diag_cache_time) < self.diagnostics_ttl:
             clear_screen()
-            print_banner("ANÁLISIS DE BIBLIOTECA")
-            rec_tag = " [Subcarpetas: SÍ]" if self.recursive else " [Solo raíz]"
-            print(f"Analizando: {self.folder_path}{rec_tag}\n")
-            stats_rename, stats_dupe, stats_lang, stats_opt = self._diag_cache
-            print(f"1. Nombres:    Detectados {stats_rename['needs_action']} {stats_rename['description']}.")
-            print(f"2. Duplicados: Detectados {stats_dupe['needs_action']} {stats_dupe['description']}.")
-            print(f"3. Idiomas:    Detectados {stats_lang['needs_action']} {stats_lang['description']}.")
-            print(f"4. Optimizar:  Detectados {stats_opt['needs_action']} {stats_opt['description']}.")
-            print("\n" + "-"*60)
+            self._render_header()
+            self._render_diag_panel(*self._diag_cache)
             return self._diag_cache
 
         clear_screen()
-        print_banner("ANÁLISIS DE BIBLIOTECA")
-        rec_tag = " [Subcarpetas: SÍ]" if self.recursive else " [Solo raíz]"
-        print(f"Analizando: {self.folder_path}{rec_tag}\n")
-
-        print("Analizando biblioteca (en paralelo)...", end='\r')
+        self._render_header()
+        print(f"\n{_UI.DIM}  Analizando biblioteca en paralelo...{_UI.RESET}", end="\r")
         with ThreadPoolExecutor(max_workers=4) as _ex:
             _f1 = _ex.submit(self.renamer.analyze, self.folder_path, None, self.recursive)
             _f2 = _ex.submit(self.dupe_finder.analyze, self.folder_path, None, self.recursive)
@@ -81,12 +135,9 @@ class EPUBMasterApp:
             stats_lang   = _f3.result()
             stats_opt    = _f4.result()
 
-        print(f"1. Nombres:    Detectados {stats_rename['needs_action']} {stats_rename['description']}.")
-        print(f"2. Duplicados: Detectados {stats_dupe['needs_action']} {stats_dupe['description']}.")
-        print(f"3. Idiomas:    Detectados {stats_lang['needs_action']} {stats_lang['description']}.")
-        print(f"4. Optimizar:  Detectados {stats_opt['needs_action']} {stats_opt['description']}.")
-
-        print("\n" + "-"*60)
+        clear_screen()
+        self._render_header()
+        self._render_diag_panel(stats_rename, stats_dupe, stats_lang, stats_opt)
 
         self._diag_cache = (stats_rename, stats_dupe, stats_lang, stats_opt)
         self._diag_cache_time = now
@@ -98,25 +149,29 @@ class EPUBMasterApp:
     def show_menu(self) -> None:
         while True:
             self.run_diagnostics()
-            dry_status = self._show_dry_run_status()
-            rec_status = "ACTIVADO (busca en subcarpetas)" if self.recursive else "DESACTIVADO (solo carpeta actual)"
-            print(f"\nACCIONES DISPONIBLES{dry_status}:")
-            print(" [1] Renombrar Archivos (Formato: Apellido, Nombre - Titulo / VV.AA.)")
-            print(" [2] Gestionar Duplicados")
-            print(" [3] Limpiar Idiomas (Mover [EN], [FR], etc. a carpeta segura)")
-            print(" [4] Optimizar EPUBs (Reducir tamaño)")
-            print(" [5] Ver Estadísticas de la Biblioteca")
-            print(" [A] Auditar Biblioteca (Solo Lectura — 81 reglas + HTML/CSV)")
-            print(" [N] Normalizar Biblioteca (L1-L4 + anti-regresión verifier.py)")
-            
             dry_label = "Desactivar" if self.dry_run else "Activar"
-            print(f" [6] {dry_label} Modo Simulación (Dry-Run)")
-            print(" [7] Restaurar copias originales (Deshacer renombrado)")
-            print(f" [8] Alternar escaneo recursivo (Actual: {rec_status})")
-            print(" [9] Cambiar Carpeta")
-            print(" [0] Salir")
 
-            choice = input("\nSelecciona una opción: ").strip().upper()
+            print(f"\n  {_UI.BOLD}{_UI.CYAN}▸ GESTIÓN Y LIMPIEZA{_UI.RESET}")
+            print(f"    {_UI.CYAN}[1]{_UI.RESET} Renombrar archivos       {_UI.DIM}Apellido, Nombre - Título / VV.AA.{_UI.RESET}")
+            print(f"    {_UI.CYAN}[2]{_UI.RESET} Gestionar duplicados     {_UI.DIM}Auto-versiones + Revisor HTML interactivo{_UI.RESET}")
+            print(f"    {_UI.CYAN}[3]{_UI.RESET} Limpiar idiomas          {_UI.DIM}Verifica texto real antes de mover a _BORRADOS_IDIOMA{_UI.RESET}")
+            print(f"    {_UI.CYAN}[4]{_UI.RESET} Optimizar EPUBs          {_UI.DIM}Comprime imágenes + guardia DRM/fixed-layout + verifier{_UI.RESET}")
+            print(f"    {_UI.CYAN}[5]{_UI.RESET} Estadísticas             {_UI.DIM}Resumen general de autores, tamaños y formatos{_UI.RESET}")
+
+            print(f"\n  {_UI.BOLD}{_UI.MAGENTA}▸ AUDITORÍA Y NORMALIZACIÓN AVANZADA (EPUBaudit){_UI.RESET}")
+            print(f"    {_UI.MAGENTA}[A]{_UI.RESET} Auditar biblioteca       {_UI.DIM}Solo lectura · 81 reglas · Panel HTML + CSV{_UI.RESET}")
+            print(f"    {_UI.MAGENTA}[N]{_UI.RESET} Normalizar biblioteca    {_UI.DIM}Niveles L1-L4 · ORIGINAL/ o directo + anti-regresión{_UI.RESET}")
+
+            print(f"\n  {_UI.BOLD}{_UI.GRAY}▸ CONTROL Y CONFIGURACIÓN{_UI.RESET}")
+            print(
+                f"    {_UI.YELLOW}[6]{_UI.RESET} {dry_label} Dry-Run   "
+                f"{_UI.YELLOW}[7]{_UI.RESET} Restaurar   "
+                f"{_UI.YELLOW}[8]{_UI.RESET} Recursivo   "
+                f"{_UI.YELLOW}[9]{_UI.RESET} Carpeta   "
+                f"{_UI.RED}[0]{_UI.RESET} Salir"
+            )
+
+            choice = input(f"\n  {_UI.BOLD}Selecciona una opción ❯ {_UI.RESET}").strip().upper()
 
             try:
                 if choice == '1':
