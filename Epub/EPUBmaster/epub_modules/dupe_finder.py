@@ -9,6 +9,7 @@ from .utils import (
     logger, ask_yes_no, find_epub_files, load_config,
     get_epub_metadata_cached
 )
+from .audit_bridge import export_dupes_html_reviewer
 
 # =========================================================
 # CONFIGURACIÓN
@@ -363,6 +364,11 @@ class DupeFinderModule:
 
         total_manual = len(manual_groups)
         print(f"\nQuedan {total_manual} grupos que requieren tu revisión manual.")
+        if ask_yes_no("¿Generar Revisor HTML interactivo (revisor_duplicados.html) para revisarlos cómodamente en el navegador?"):
+            html_out = export_dupes_html_reviewer(manual_groups, folder_path)
+            print(f"✓ Revisor interactivo generado en: {html_out}")
+            if ask_yes_no("¿Salir al menú para revisarlo en el navegador (Sí) o continuar también por consola (No)?"):
+                return
         print("="*60)
         print("GUÍA DE DECISIÓN:")
         print(" • Letra (ej: B): Si una copia te sobra, escribe su letra para MOVERLA a duplicados.")

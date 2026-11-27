@@ -17,6 +17,7 @@ from .utils import (
     logger, ask_yes_no, find_epub_files, print_progress,
     load_config, safe_replace
 )
+from .audit_bridge import is_protected_drm_or_fixed_layout, verify_candidate_epub
 
 # =========================================================
 # CONFIGURACIÓN (con valores por defecto leídos de config.json)
@@ -275,6 +276,11 @@ def _optimize_single_epub(epub_path_str: str) -> Tuple[str, str, int, int, float
 
     try:
         original_size = epub_path.stat().st_size
+
+        # Guardia anti-DRM y maquetación fija (pre-paginated): jamás alterar estos EPUBs
+        has_drm, is_fixed = is_protected_drm_or_fixed_layout(epub_path)
+        if has_drm or is_fixed:
+            return ('skip', epub_path.name, original_size, 0, 0.0, 0, None)
         
         with zipfile.ZipFile(epub_path, 'r') as zin:
             opf_rel = None
@@ -334,6 +340,16 @@ def _optimize_single_epub(epub_path_str: str) -> Tuple[str, str, int, int, float
         new_size = new_epub_path.stat().st_size
         removed_count = len(blank_zip_paths)
         if new_size < original_size or removed_count > 0:
+            # Puerta anti-regresión (verifier.py): si empeora el EPUB, abortar y dejar el original intacto
+            passed, _ = verify_candidate_epub(epub_path, new_epub_path)
+            if not passed:
+                if new_epub_path.exists():
+                    try:
+                        os.chmod(new_epub_path, 0o666)
+                        new_epub_path.unlink()
+                    except Exception:
+                        pass
+                return ('skip', epub_path.name, original_size, 0, 0.0, 0, None)
             safe_replace(new_epub_path, epub_path)
             saved = max(0, original_size - new_size)
             pct = (saved / original_size) * 100 if original_size > 0 else 0

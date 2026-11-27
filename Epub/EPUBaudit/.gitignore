@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+epubaudit.log
+epubaudit_cache.sqlite
+epubaudit_cache.sqlite-shm
+epubaudit_cache.sqlite-wal
+epub_online_cache.sqlite
+epub_online_cache.sqlite-shm
+epub_online_cache.sqlite-wal
+reports/
