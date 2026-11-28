@@ -205,6 +205,18 @@ class TestOptimizer(unittest.TestCase):
             self.assertEqual(res["ok"], 0)
             self.assertEqual(res["skip"], 0)
 
+    def test_font_subsetting_reduces_large_ttf(self):
+        from epub_modules.optimizer import FONTTOOLS_AVAILABLE, _subset_large_font
+        if not FONTTOOLS_AVAILABLE:
+            self.skipTest("fontTools no instalado")
+        win_arial = Path(r"C:\Windows\Fonts\arial.ttf")
+        if not win_arial.is_file():
+            self.skipTest("arial.ttf no disponible en este sistema")
+        raw_font = win_arial.read_bytes()
+        used = {ord(c) for c in "Hola mundo español áéíóúñÁÉÍÓÚÑ 0123456789.,;:!?()"}
+        sub_font = _subset_large_font(raw_font, used)
+        self.assertLess(len(sub_font), int(len(raw_font) * 0.30))
+
 
 if __name__ == '__main__':
     unittest.main()

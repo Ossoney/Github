@@ -9,6 +9,9 @@ Pillow>=10.0.0
 # Lectura y escritura de archivos EPUB (metadatos Dublin Core de respaldo)
 ebooklib>=0.18
 
+# Subsetting sin pérdida visual de fuentes embebidas gigantes (.ttf/.otf >200 KB) en [4] Optimizar
+fonttools>=4.40.0
+
 # Nota: Todo el resto de la suite (concurrencia paralela, análisis ZIP/XML ultrarrápido,
 # expresiones regulares, caché JSON, CLI argparse y tests unitarios) utiliza
 # exclusivamente la biblioteca estándar de Python (sin dependencias externas pesadas).

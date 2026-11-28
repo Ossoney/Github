@@ -15,8 +15,10 @@ from PIL import Image, UnidentifiedImageError
 warnings.filterwarnings("ignore", category=UserWarning, module="PIL")
 
 try:
+    import logging as _logging
     from fontTools.subset import Subsetter as _FontSubsetter, Options as _FontSubsetOptions
     from fontTools.ttLib import TTFont as _TTFont
+    _logging.getLogger("fontTools").setLevel(_logging.ERROR)
     FONTTOOLS_AVAILABLE = True
 except ImportError:
     _FontSubsetter = None
