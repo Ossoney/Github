@@ -64,6 +64,27 @@ class TestAuditBridgeIntegration(unittest.TestCase):
         long_name = r._construct_new_name("Isaac Asimov", long_title, "")
         self.assertLessEqual(len(long_name), 212)
 
+    def test_run_audit_bridge_end_to_end(self):
+        p_ok = self.root / "Asimov, Isaac - Prueba.epub"
+        with zipfile.ZipFile(p_ok, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+            zf.writestr(
+                "META-INF/container.xml",
+                '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+            )
+            zf.writestr(
+                "OEBPS/content.opf",
+                '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Prueba</dc:title>'
+                '<dc:creator>Isaac Asimov</dc:creator><dc:language>es</dc:language></metadata>'
+                '<manifest/><spine/></package>',
+            )
+        mod = AuditNormModule()
+        out = mod.run_audit(str(self.root), profile="fast", recursive=False)
+        self.assertIsNotNone(out)
+        self.assertEqual(out["summary"]["total_books"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

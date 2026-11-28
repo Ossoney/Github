@@ -250,7 +250,7 @@ class AuditNormModule:
         if not AUDIT_AVAILABLE:
             print("\n[Error] No se encontró el motor Epub/EPUBaudit junto a EPUBmaster.")
             return None
-        from audit_modules.reporter import export_reports, print_console_dashboard
+        from audit_modules.reporter import build_summary, export_reports, print_console_report
         from audit_modules.runner import run_audit as _run_audit
         from audit_modules.utils import get_project_root, load_config as load_audit_cfg
 
@@ -264,10 +264,18 @@ class AuditNormModule:
 
         print(f"\n[EPUBaudit] Auditoría solo lectura ({profile.upper()}) en: {folder_path}")
         res = _run_audit(folder_path, cfg, cache_db_path=cache_db, show_progress=True)
-        print_console_dashboard(res)
-        export_reports(res, rep_dir)
-        print(f"\nInformes guardados en: {rep_dir}")
-        return res
+        summary = build_summary(res)
+        print_console_report(res, summary)
+        if summary.get("total_books", 0) > 0:
+            export_reports(
+                res,
+                summary,
+                output_dir=rep_dir,
+                formats=["html", "csv", "json"],
+                html_max_rows=int(cfg.get("html_max_rows", 5000)),
+            )
+            print(f"\nInformes guardados en: {rep_dir}")
+        return {"audit_data": res, "summary": summary, "output_dir": rep_dir}
 
     def run_normalize(
         self,

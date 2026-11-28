@@ -17,6 +17,7 @@ from epub_modules.dupe_finder import DupeFinderModule
 from epub_modules.stats import StatsModule
 from epub_modules.audit_bridge import AuditNormModule
 from epub_modules.author_unifier import AuthorUnifierModule
+from epub_modules.catalog import CatalogModule
 
 
 class _UI:
@@ -87,7 +88,9 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "opt_n": "Normalizar biblioteca",
         "opt_n_d": "Niveles L1-L5 · ORIGINAL/ o directo + anti-regresión",
         "opt_u": "Unificar autores",
-        "opt_u_d": "Corrige variantes de autor (tildes/puntos) + limpia etiquetas basura",
+        "opt_u_d": "Corrige variantes de autor, mueve [Serie] tras autor y limpia etiquetas",
+        "opt_c": "Catálogo y buscador",
+        "opt_c_d": "Índice SQLite FTS5 incremental · búsqueda instantánea <10 ms",
         "sec_ctrl": "▸ CONTROL Y CONFIGURACIÓN",
         "enable": "Activar",
         "disable": "Desactivar",
@@ -142,7 +145,9 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "opt_n": "Normalize library",
         "opt_n_d": "Levels L1-L5 · ORIGINAL/ or direct + anti-regression",
         "opt_u": "Unify authors",
-        "opt_u_d": "Fixes author spelling/accent variants + strips junk edition tags",
+        "opt_u_d": "Fixes author variants, moves [Series] after author & strips junk tags",
+        "opt_c": "Catalog & search",
+        "opt_c_d": "Incremental SQLite FTS5 index · instant <10 ms full-text search",
         "sec_ctrl": "▸ CONTROL & SETTINGS",
         "enable": "Enable",
         "disable": "Disable",
@@ -183,6 +188,7 @@ class EPUBMasterApp:
         self.stats = StatsModule()
         self.audit_norm = AuditNormModule()
         self.author_unifier = AuthorUnifierModule()
+        self.catalog = CatalogModule()
 
         # Cache de diagnóstico
         self._diag_cache = None
@@ -294,6 +300,7 @@ class EPUBMasterApp:
             print(f"    {_UI.MAGENTA}[A]{_UI.RESET} {self._t('opt_a'):<24} {_UI.DIM}{self._t('opt_a_d')}{_UI.RESET}")
             print(f"    {_UI.MAGENTA}[N]{_UI.RESET} {self._t('opt_n'):<24} {_UI.DIM}{self._t('opt_n_d')}{_UI.RESET}")
             print(f"    {_UI.MAGENTA}[U]{_UI.RESET} {self._t('opt_u'):<24} {_UI.DIM}{self._t('opt_u_d')}{_UI.RESET}")
+            print(f"    {_UI.MAGENTA}[C]{_UI.RESET} {self._t('opt_c'):<24} {_UI.DIM}{self._t('opt_c_d')}{_UI.RESET}")
 
             print(f"\n  {_UI.BOLD}{_UI.GRAY}{self._t('sec_ctrl')}{_UI.RESET}")
             print(
@@ -368,6 +375,8 @@ class EPUBMasterApp:
                 elif choice == 'U':
                     self.author_unifier.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
                     self._invalidate_cache()
+                elif choice == 'C':
+                    self.catalog.run(self.folder_path, recursive=self.recursive, interactive=True)
                 elif choice == '6':
                     self.dry_run = not self.dry_run
                     print(self._t("sim_toggled_on") if self.dry_run else self._t("sim_toggled_off"))
@@ -394,7 +403,7 @@ class EPUBMasterApp:
                 logger.log(f"Error inesperado en la opción {choice}: {e}")
                 print(f"\n[Error] {e}")
 
-            if choice in ['1', '2', '3', '4', '5', '6', '7', '8', 'A', 'N', 'U']:
+            if choice in ['1', '2', '3', '4', '5', '6', '7', '8', 'A', 'N', 'U', 'C']:
                 input(self._t("press_enter"))
 
     def run_cli_action(
@@ -404,6 +413,7 @@ class EPUBMasterApp:
         levels: Optional[List[int]] = None,
         no_backup: bool = False,
         min_size_mb: float = 0.0,
+        query: Optional[str] = None,
     ) -> None:
         """Ejecuta una acción directamente sin menú (modo CLI/headless)."""
         logger.set_folder(self.folder_path)
@@ -436,6 +446,8 @@ class EPUBMasterApp:
             self.author_unifier.run(
                 self.folder_path, dry_run=self.dry_run, recursive=self.recursive, backup_originals=not no_backup, auto_confirm=True
             )
+        elif act in ('catalog', 'catalogo', 'c'):
+            self.catalog.run(self.folder_path, recursive=self.recursive, query=query, interactive=False)
         elif act in ('restore', 'deshacer', '7'):
             self.renamer.restore_originals(self.folder_path, dry_run=self.dry_run)
         else:
@@ -471,12 +483,13 @@ class EPUBMasterApp:
 def main() -> None:
     parser = argparse.ArgumentParser(description="EPUB Master Suite - Gestión masiva de bibliotecas EPUB")
     parser.add_argument("--folder", "-f", type=str, help="Ruta de la carpeta con los libros EPUB")
-    parser.add_argument("--action", "-a", type=str, choices=['rename', 'dupes', 'clean-lang', 'optimize', 'stats', 'audit', 'normalize', 'unify-authors', 'restore'],
+    parser.add_argument("--action", "-a", type=str, choices=['rename', 'dupes', 'clean-lang', 'optimize', 'stats', 'audit', 'normalize', 'unify-authors', 'catalog', 'restore'],
                         help="Acción automática a ejecutar en modo CLI (sin menú interactivo)")
     parser.add_argument("--profile", choices=['fast', 'deep'], default='fast', help="Perfil para --action audit")
     parser.add_argument("--levels", type=str, default='1,2', help="Niveles para --action normalize (ej. 1,2 o 1,2,3,4)")
     parser.add_argument("--no-backup", action="store_true", help="Omitir carpeta ORIGINAL/ en --action normalize/optimize/unify-authors")
     parser.add_argument("--min-size-mb", type=float, default=0.0, help="Tamaño mínimo en MB para --action optimize (ej. 2.0)")
+    parser.add_argument("--query", "-q", type=str, default=None, help="Consulta FTS5 opcional para --action catalog")
     parser.add_argument("--dry-run", "-d", action="store_true", help="Activa el modo simulación (no modifica archivos)")
     parser.add_argument("--recursive", "-r", action="store_true", help="Escanea también subdirectorios")
 
@@ -499,6 +512,7 @@ def main() -> None:
             levels=lvls,
             no_backup=args.no_backup,
             min_size_mb=max(0.0, args.min_size_mb),
+            query=args.query,
         )
     else:
         app.start()

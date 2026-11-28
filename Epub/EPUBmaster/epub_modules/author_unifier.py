@@ -51,15 +51,26 @@ def extract_prefix_author_title(filename: str) -> Tuple[str, str, str]:
     """
     Divide un nombre de archivo EPUB en (prefijos_coleccion, autor, resto_titulo_con_ext).
     Ej: '[Saga 01] Dick, Philip K - Ubik.epub' -> ('[Saga 01] ', 'Dick, Philip K', 'Ubik.epub')
+    También repara prefijos con corchete sin cerrar antes del autor:
+      '[Colección (Edit) Autor, Nombre - Título.epub' -> ('[Colección (Edit)] ', 'Autor, Nombre', 'Título.epub')
     Si no tiene separador ' - ', devuelve ('', '', filename).
     """
     if " - " not in filename:
         return "", "", filename
-    left, right = filename.split(" - ", 1)
-    m_pref = re.match(r"^((?:[\[\(][^\]\)]+[\]\)]\s*)+)", left)
+    # Caso especial: corchete '[' abierto sin cerrar antes de '(Editorial) Autor, Nombre - Título'
+    if filename.startswith("[") and "]" not in filename.split(" - ", 1)[0]:
+        m_unclosed = re.match(r"^(\[[^\]\(]+\([^\)]+\))\s+(.+?)\s+-\s+(.+)$", filename)
+        if m_unclosed:
+            fixed_pref = m_unclosed.group(1).strip() + "] "
+            return fixed_pref, m_unclosed.group(2).strip(), m_unclosed.group(3)
+    # Extraer primero cualquier prefijo [Serie ...] / (Col ...) aunque contenga ' - ' en su interior
+    m_pref = re.match(r"^((?:[\[\(][^\]\)]+[\]\)]\s*)+)", filename)
     prefix = m_pref.group(1) if m_pref else ""
-    author = left[len(prefix):].strip()
-    return prefix, author, right
+    rest = filename[len(prefix):]
+    if " - " not in rest:
+        return "", "", filename
+    author, right = rest.split(" - ", 1)
+    return prefix, author.strip(), right
 
 
 def pick_canonical_author(variants: Counter) -> str:
@@ -146,6 +157,7 @@ class AuthorUnifierModule:
         self,
         epubs: List[Path],
         clean_dirty_tags: bool = True,
+        move_series_prefix: bool = True,
     ) -> Dict[str, Any]:
         """
         Analiza todos los EPUBs (100% solo lectura sobre nombres) y construye el plan exacto:
@@ -193,7 +205,11 @@ class AuthorUnifierModule:
                 reasons.append(f"autor '{auth}' -> '{new_auth}'")
                 cur_auth = new_auth
 
-            candidate_name = f"{prefix}{cur_auth} - {right}" if auth else p.name
+            if auth and prefix and move_series_prefix:
+                candidate_name = f"{cur_auth} - {prefix}{right}"
+                reasons.append("prefijo [Serie] movido tras el autor")
+            else:
+                candidate_name = f"{prefix}{cur_auth} - {right}" if auth else p.name
             if clean_dirty_tags:
                 cleaned_name = clean_dirty_tags_in_filename(candidate_name)
                 if cleaned_name != candidate_name:
