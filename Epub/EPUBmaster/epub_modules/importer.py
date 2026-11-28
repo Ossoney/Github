@@ -187,7 +187,7 @@ class BatchImporterModule:
         if keep_spanish_only:
             for ep in list(initial_epubs):
                 if FOREIGN_TAG_RE.search(ep.name):
-                    real_lang, _ = detect_real_epub_language(ep)
+                    real_lang = detect_real_epub_language(ep)
                     if real_lang and not real_lang.lower().startswith("es"):
                         isolated_foreign += 1
                         if dry_run:
@@ -302,7 +302,7 @@ class BatchImporterModule:
             print("\n[FASE 3/3] Integrando con la biblioteca principal (autores, duplicados y catálogo)...")
 
             # 3.1 Unificación global de autores (alinea nuevos con los 76.555 existentes)
-            print("  → [1/3] Alineando variantes de autor con la biblioteca existente...")
+            print("  → [1/4] Alineando variantes de autor con la biblioteca existente...")
             u_res = AuthorUnifierModule().run(
                 target,
                 dry_run=False,
@@ -312,8 +312,21 @@ class BatchImporterModule:
             )
             unified_count = int(u_res.get("renamed", 0))
 
+            # 3.1b Unificación de géneros y series en los libros recién incorporados
+            try:
+                from .metadata_unifier import MetadataUnifierModule
+                print("  → [2/4] Unificando géneros, series y metadatos OPF...")
+                MetadataUnifierModule().run(
+                    target,
+                    dry_run=False,
+                    recursive=is_rec_target,
+                    backup_originals=not no_backup,
+                )
+            except Exception as e:
+                print(f"  [Aviso] Unificación de géneros/series omitida: {e}")
+
             # 3.2 Detección de duplicados centrada en el lote recién incorporado
-            print("  → [2/3] Comprobando duplicados y revisiones más nuevas frente a la biblioteca...")
+            print("  → [3/4] Comprobando duplicados y revisiones más nuevas frente a la biblioteca...")
             target_epubs = find_epub_files(target, recursive=is_rec_target)
             moved_names_low = {p.name.lower() for p in moved_paths}
             # También incluir posibles nombres recién unificados si alguno cambió
@@ -362,7 +375,7 @@ class BatchImporterModule:
                 print("  · Sin duplicados ambiguos nuevos.")
 
             # 3.3 Actualización incremental del catálogo SQLite FTS5
-            print("  → [3/3] Actualizando catálogo SQLite FTS5 incrementalmente...")
+            print("  → [4/4] Actualizando catálogo SQLite FTS5 incrementalmente...")
             catalog_res = CatalogModule().sync(target, recursive=is_rec_target, show_progress=True)
             print(
                 f"  ✓ Catálogo actualizado en {catalog_res['elapsed_s']:.1f}s "

@@ -314,6 +314,20 @@ class AuditNormModule:
             print_delta_console(res)
             print(f"\nInformes Delta guardados en: {rep_dir}")
 
+        # Unificación de géneros, series, opf:file-as y fechas cuando se ejecuta Nivel 2
+        if 2 in active_levels:
+            try:
+                from .metadata_unifier import MetadataUnifierModule
+                print("\n[Nivel 2] Unificando géneros (dc:subject), series y metadatos OPF...")
+                MetadataUnifierModule().run(
+                    folder_path,
+                    dry_run=dry_run,
+                    recursive=recursive,
+                    backup_originals=not no_backup,
+                )
+            except Exception as e:
+                print(f"[Aviso] Error unificando metadatos en Nivel 2: {e}")
+
         # Unificación con [U] Unificar autores y [2] Duplicados cuando se ejecuta Nivel 4
         if 4 in active_levels:
             try:
