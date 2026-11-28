@@ -442,13 +442,14 @@ def get_epub_metadata_cached(epub_path: Union[str, Path], use_cache: bool = True
         metadata_cache.set(epub_path, title, author)
     return title, author
 
-def update_epub_author_metadata(epub_path: Union[str, Path], new_author: str = "VV.AA.") -> bool:
+def update_epub_author_metadata(epub_path: Union[str, Path], new_author: str = "VV.AA.", new_file_as: Optional[str] = None) -> bool:
     """
-    Actualiza el metadato de autor (dc:creator) dentro del OPF del archivo EPUB.
+    Actualiza el metadato de autor (dc:creator) y opcionalmente opf:file-as dentro del OPF.
     Preserva mimetype al inicio sin comprimir y realiza reemplazo atómico.
     """
     path = Path(epub_path)
     tmp_path = path.with_suffix(".tmp_meta")
+    fa_val = new_file_as if new_file_as is not None else new_author
 
     try:
         with zipfile.ZipFile(str(path), 'r') as zin:
@@ -484,7 +485,7 @@ def update_epub_author_metadata(epub_path: Union[str, Path], new_author: str = "
                 updated_opf = creator_pattern.sub(rf'\g<1>{new_author}\g<3>', opf_content)
                 updated_opf = re.sub(
                     r'(file-as\s*=\s*["\'])([^"\']*)(["\'])',
-                    rf'\g<1>{new_author}\g<3>',
+                    rf'\g<1>{fa_val}\g<3>',
                     updated_opf,
                     flags=re.IGNORECASE
                 )
