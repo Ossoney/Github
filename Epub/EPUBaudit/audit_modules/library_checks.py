@@ -318,6 +318,40 @@ def run_library_checks(
         for g in grp:
             _add_issue(g, "LIB-009", f"Mismo texto interior que otros {len(grp) - 1} libro(s) (huella:{fp[:10]}).")
 
+    # ---------------------------------------------------------
+    # 6. VARIANTES DE AUTOR Y ETIQUETAS BASURA (LIB-010)
+    # ---------------------------------------------------------
+    dirty_tag_re = re.compile(
+        r"\(\s*Spanish\s+Edition\s*\)|\[\s*FondoCulturaEcon[oó]mica\s*\]|\(\s*compressed\s*\)|\(\s*Edici[oó]n\s+en\s+espa[nñ]ol\s*\)",
+        re.IGNORECASE,
+    )
+    author_variants_map: Dict[str, Dict[str, List[Dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    for b in books:
+        fname = b.get("file_name") or ""
+        if dirty_tag_re.search(fname):
+            _add_issue(b, "LIB-010", "Etiqueta editorial basura en nombre de archivo (ej. (Spanish Edition), [FondoCulturaEconómica]).")
+        if " - " in fname:
+            left = fname.split(" - ", 1)[0].strip()
+            auth = re.sub(r"^(?:[\[\(][^\]\)]+[\]\)]\s*)+", "", left).strip()
+            if auth and len(auth) >= 3:
+                akey = re.sub(
+                    r"[^a-z]",
+                    "",
+                    unicodedata.normalize("NFKD", auth).encode("ascii", "ignore").decode("ascii").lower(),
+                )
+                if akey:
+                    author_variants_map[akey][auth].append(b)
+
+    for akey, variants_dict in author_variants_map.items():
+        if len(variants_dict) <= 1:
+            continue
+        # Elegir variante mayoritaria (o 'VV.AA.') como referencia para señalar las minoritarias
+        canon = "VV.AA." if "VV.AA." in variants_dict else max(variants_dict.items(), key=lambda kv: (len(kv[1]), sum(1 for c in kv[0] if c.isalpha() and ord(c) > 127)))[0]
+        for v_name, v_books in variants_dict.items():
+            if v_name != canon:
+                for b in v_books:
+                    _add_issue(b, "LIB-010", f"Variante de autor '{v_name}' (unificar con '{canon}').")
+
     return {
         "exact_duplicate_groups": exact_dupe_groups,
         "work_duplicate_groups": work_dupe_groups + content_dupe_groups,

@@ -221,6 +221,8 @@ RULES_LIST: List[AuditRule] = [
               "Mismo ID ePubLibre [NNNNN] con distintas revisiones (r1.0 vs r1.4) o misma obra duplicada/invertida.", True),
     AuditRule("LIB-009", "LIB", SEVERITY_MEDIUM, "Duplicado por huella de contenido real (texto)",
               "Dos libros tienen el mismo texto interior aunque difieran en nombre de archivo y metadatos OPF.", False),
+    AuditRule("LIB-010", "LIB", SEVERITY_LOW, "Variante de autor o etiqueta editorial basura",
+              "El autor aparece con varias grafías/tildes/iniciales en el catálogo o el nombre incluye etiquetas basura como (Spanish Edition) o [FondoCulturaEconómica].", True),
 ]
 
 RULES_BY_CODE: Dict[str, AuditRule] = {r.code: r for r in RULES_LIST}

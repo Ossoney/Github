@@ -306,8 +306,21 @@ class AuditNormModule:
             print_delta_console(res)
             print(f"\nInformes Delta guardados en: {rep_dir}")
 
-        # Unificación con opción [2] Duplicados: si se pidió Nivel 4 en modo real,
-        # lanzar también la revisión interactiva completa (con Revisor HTML) para duplicados de obra.
+        # Unificación con [U] Unificar autores y [2] Duplicados cuando se ejecuta Nivel 4
+        if 4 in active_levels:
+            try:
+                from .author_unifier import AuthorUnifierModule
+                print("\n[Nivel 4] Unificando variantes de autor y limpiando etiquetas basura...")
+                AuthorUnifierModule().run(
+                    folder_path,
+                    dry_run=dry_run,
+                    recursive=recursive,
+                    backup_originals=not no_backup,
+                    auto_confirm=True,
+                )
+            except Exception as e:
+                print(f"[Aviso] Error unificando autores en Nivel 4: {e}")
+
         if 4 in active_levels and not dry_run:
             try:
                 from .dupe_finder import DupeFinderModule

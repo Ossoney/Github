@@ -69,6 +69,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "lbl_dupes": "Duplicados",
         "lbl_langs": "Idiomas",
         "lbl_opt": "Optimizar",
+        "lbl_authors": "Autores",
         "sec_manage": "▸ GESTIÓN Y LIMPIEZA",
         "opt_1": "Renombrar archivos",
         "opt_1_d": "Apellido, Nombre - Título / VV.AA.",
@@ -82,7 +83,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "opt_5_d": "Resumen general de autores, tamaños y formatos",
         "sec_audit": "▸ AUDITORÍA Y NORMALIZACIÓN AVANZADA (EPUBaudit)",
         "opt_a": "Auditar biblioteca",
-        "opt_a_d": "Solo lectura · 81 reglas · Panel HTML + CSV",
+        "opt_a_d": "Solo lectura · 82 reglas · Panel HTML + CSV",
         "opt_n": "Normalizar biblioteca",
         "opt_n_d": "Niveles L1-L5 · ORIGINAL/ o directo + anti-regresión",
         "opt_u": "Unificar autores",
@@ -123,6 +124,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "lbl_dupes": "Duplicates",
         "lbl_langs": "Languages",
         "lbl_opt": "Optimize",
+        "lbl_authors": "Authors",
         "sec_manage": "▸ MANAGEMENT & CLEANUP",
         "opt_1": "Rename files",
         "opt_1_d": "Last, First - Title / VV.AA.",
@@ -136,7 +138,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "opt_5_d": "Overview of authors, sizes, and formats",
         "sec_audit": "▸ ADVANCED AUDIT & NORMALIZATION (EPUBaudit)",
         "opt_a": "Audit library",
-        "opt_a_d": "Read-only · 81 rules · HTML + CSV dashboard",
+        "opt_a_d": "Read-only · 82 rules · HTML + CSV dashboard",
         "opt_n": "Normalize library",
         "opt_n_d": "Levels L1-L5 · ORIGINAL/ or direct + anti-regression",
         "opt_u": "Unify authors",
@@ -224,15 +226,16 @@ class EPUBMasterApp:
         print(f"{_UI.CYAN}║{_UI.RESET}  {_UI.DIM}{self._t('status'):<11}{_UI.RESET} {dry_pill}  {rec_pill}{status_pad}{_UI.CYAN}║{_UI.RESET}")
         print(f"{_UI.CYAN}╚{'═' * w}╝{_UI.RESET}")
 
-    def _render_diag_panel(self, stats_rename, stats_dupe, stats_lang, stats_opt) -> None:
+    def _render_diag_panel(self, stats_rename, stats_dupe, stats_lang, stats_opt, stats_auth) -> None:
         w = 72
         dtitle = self._t("diag_title")
         print(f"\n{_UI.BLUE}╭─{_UI.RESET} {_UI.BOLD}{_UI.BLUE}{dtitle}{_UI.RESET} {_UI.BLUE}{'─' * max(2, w - len(dtitle) - 3)}╮{_UI.RESET}")
         rows = [
-            (self._t("lbl_names"), stats_rename["needs_action"], stats_rename["description"]),
-            (self._t("lbl_dupes"), stats_dupe["needs_action"],   stats_dupe["description"]),
-            (self._t("lbl_langs"), stats_lang["needs_action"],   stats_lang["description"]),
-            (self._t("lbl_opt"),   stats_opt["needs_action"],    stats_opt["description"]),
+            (self._t("lbl_names"),   stats_rename["needs_action"], stats_rename["description"]),
+            (self._t("lbl_authors"), stats_auth["needs_action"],   stats_auth["description"]),
+            (self._t("lbl_dupes"),   stats_dupe["needs_action"],   stats_dupe["description"]),
+            (self._t("lbl_langs"),   stats_lang["needs_action"],   stats_lang["description"]),
+            (self._t("lbl_opt"),     stats_opt["needs_action"],    stats_opt["description"]),
         ]
         for lbl, cnt, desc in rows:
             print(f"{_UI.BLUE}│{_UI.RESET}  {_UI.WHITE}{lbl:<11}{_UI.RESET} {_UI.count_pill(cnt)}  {_UI.DIM}{desc}{_UI.RESET}")
@@ -252,21 +255,23 @@ class EPUBMasterApp:
         # Un solo os.scandir() compartido (incluye tamaños sin stat() extra -> ~50x más rápido en Windows)
         epub_sizes = find_epub_files_with_sizes(self.folder_path, recursive=self.recursive)
         epubs = [p for p, _ in epub_sizes]
-        with ThreadPoolExecutor(max_workers=4) as _ex:
+        with ThreadPoolExecutor(max_workers=5) as _ex:
             _f1 = _ex.submit(self.renamer.analyze, self.folder_path, None, self.recursive, epubs)
             _f2 = _ex.submit(self.dupe_finder.analyze, self.folder_path, None, self.recursive, epubs)
             _f3 = _ex.submit(self.cleaner.analyze, self.folder_path, None, self.recursive, epubs)
             _f4 = _ex.submit(self.optimizer.analyze, self.folder_path, 2.0, self.recursive, None, epub_sizes)
+            _f5 = _ex.submit(self.author_unifier.analyze, self.folder_path, self.recursive, epubs)
             stats_rename = _f1.result()
             stats_dupe   = _f2.result()
             stats_lang   = _f3.result()
             stats_opt    = _f4.result()
+            stats_auth   = _f5.result()
 
         clear_screen()
         self._render_header()
-        self._render_diag_panel(stats_rename, stats_dupe, stats_lang, stats_opt)
+        self._render_diag_panel(stats_rename, stats_dupe, stats_lang, stats_opt, stats_auth)
 
-        self._diag_cache = (stats_rename, stats_dupe, stats_lang, stats_opt)
+        self._diag_cache = (stats_rename, stats_dupe, stats_lang, stats_opt, stats_auth)
         self._diag_cache_time = now
         return self._diag_cache
 
