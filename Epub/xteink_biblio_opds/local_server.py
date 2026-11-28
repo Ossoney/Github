@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
 """
-local_server.py — Servidor OPDS 1.2 local en Python para probar dist/ al instante
-en tu Wi-Fi con tu Xteink / CrossPoint (mismas rutas que Cloudflare Pages Function).
-
-Uso:
-    python local_server.py
-    python local_server.py --port 8080 --user oscar --password mipass
+local_server.py — Servidor OPDS 1.2 local en Python (espejo 1:1 de functions/[[path]].js).
+Sirve exactamente la estructura de carpetas de dist/catalog.json.
 """
 
 import argparse
@@ -33,6 +29,14 @@ def norm_search(text: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c)).lower().strip()
 
 
+def encode_folder_path(path: str) -> str:
+    return "/".join(quote(seg, safe="") for seg in path.split("/") if seg)
+
+
+def decode_folder_path(raw: str) -> str:
+    return "/".join(unquote(seg) for seg in raw.split("/") if seg)
+
+
 def get_lan_ip() -> str:
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -45,36 +49,18 @@ def get_lan_ip() -> str:
 
 
 def make_handler(catalog: dict, dist_dir: Path, auth_user: str, auth_pass: str):
+    folders = catalog.get("folders", {})
     books = catalog.get("books", [])
     page_size = int(catalog.get("page_size", 25))
     updated = catalog.get("updated", "")
-
-    def get_authors():
-        m = {}
-        for b in books:
-            k = b["author_slug"]
-            if k not in m:
-                m[k] = {
-                    "slug": k,
-                    "name": b["author"],
-                    "sort": b.get("author_sort", b["author"].lower()),
-                    "displaySort": b.get("author_display_sort", b["author"]),
-                    "books": [],
-                }
-            m[k]["books"].append(b)
-        return sorted(m.values(), key=lambda x: x["sort"])
-
-    def get_groups(field: str):
-        m = {}
-        for b in books:
-            for v in b.get(field, []):
-                m.setdefault(v, []).append(b)
-        return sorted(m.items(), key=lambda kv: (-len(kv[1]), kv[0]))
 
     class OPDSHandler(BaseHTTPRequestHandler):
         def _origin(self) -> str:
             host = self.headers.get("Host") or f"localhost:{self.server.server_port}"
             return f"http://{host}"
+
+        def _folder_href(self, origin: str, fpath: str) -> str:
+            return f"{origin}/opds/folder/{encode_folder_path(fpath)}" if fpath else f"{origin}/opds"
 
         def _check_auth(self) -> bool:
             if not auth_user or not auth_pass:
@@ -123,14 +109,21 @@ def make_handler(catalog: dict, dist_dir: Path, auth_user: str, auth_pass: str):
                 lines.append(f"  {lnk}")
             return "\n".join(lines)
 
-        def _nav_entry(self, eid: str, title: str, subtitle: str, href: str, kind: str = "navigation") -> str:
+        def _folder_entry(self, node: dict, origin: str) -> str:
+            has_books = len(node.get("book_indices", [])) > 0
+            has_subs = len(node.get("subfolders", [])) > 0
+            kind = "acquisition" if (has_books and not has_subs) else "navigation"
+            cnt = node.get("total_books", 0)
+            txt = f"{cnt} {'libro' if cnt == 1 else 'libros'}"
+            if has_subs:
+                txt += f" · {len(node['subfolders'])} carpetas"
             return "\n".join([
                 "  <entry>",
-                f"    <id>{xml_escape(eid)}</id>",
-                f"    <title>{xml_escape(title)}</title>",
+                f'    <id>{xml_escape("urn:xteink:folder:" + node["path"])}</id>',
+                f'    <title>{xml_escape(f"{node["name"]} ({cnt})")}</title>',
                 f"    <updated>{xml_escape(updated)}</updated>",
-                f'    <content type="text">{xml_escape(subtitle)}</content>',
-                f'    <link rel="subsection" href="{xml_escape(href)}" type="application/atom+xml;profile=opds-catalog;kind={kind}"/>',
+                f'    <content type="text">{xml_escape(txt)}</content>',
+                f'    <link rel="subsection" href="{xml_escape(self._folder_href(origin, node["path"]))}" type="application/atom+xml;profile=opds-catalog;kind={kind}"/>',
                 "  </entry>",
             ])
 
@@ -143,20 +136,13 @@ def make_handler(catalog: dict, dist_dir: Path, auth_user: str, auth_pass: str):
                 f"    <author><name>{xml_escape(b['author'])}</name></author>",
                 f"    <dc:language>{xml_escape(b.get('language', 'es'))}</dc:language>",
             ]
-            bits = []
-            if b.get("series"):
-                bits.append(f"{b['series']} #{b['series_index']}" if b.get("series_index") else b["series"])
-            if b.get("size"):
-                bits.append(f"{max(1, round(b['size'] / 1024))} KB")
             parts = []
-            if bits:
-                parts.append(f"[{' · '.join(bits)}]")
+            if b.get("size"):
+                parts.append(f"[{max(1, round(b['size'] / 1024))} KB]")
             if b.get("summary"):
                 parts.append(b["summary"])
             if parts:
                 lines.append(f'    <summary type="text">{xml_escape(" ".join(parts))}</summary>')
-            for t in b.get("tags", []):
-                lines.append(f'    <category term="{xml_escape(t)}" label="{xml_escape(t)}"/>')
             if b.get("cover"):
                 cu = origin + b["cover"]
                 lines.append(f'    <link rel="http://opds-spec.org/image" href="{xml_escape(cu)}" type="image/jpeg"/>')
@@ -167,25 +153,38 @@ def make_handler(catalog: dict, dist_dir: Path, auth_user: str, auth_pass: str):
             lines.append("  </entry>")
             return "\n".join(lines)
 
-        def _paginated(self, fid: str, title: str, items: list, page: int, base_url: str, origin: str):
-            total_pages = max(1, math.ceil(len(items) / page_size))
-            p = min(max(1, page), total_pages)
-            sl = items[(p - 1) * page_size : p * page_size]
+        def _render_folder(self, node: dict, page: int, origin: str):
+            subs = node.get("subfolders", [])
+            bidx = node.get("book_indices", [])
+            has_books = len(bidx) > 0
+            kind = "acquisition" if (has_books and not subs) else "navigation"
+            base = self._folder_href(origin, node["path"])
 
             def purl(n: int) -> str:
-                sep = "&" if "?" in base_url else "?"
-                return f"{base_url}{sep}page={n}" if n > 1 else base_url
+                return f"{base}?page={n}" if n > 1 else base
 
+            total_pages = max(1, math.ceil(len(bidx) / page_size)) if has_books else 1
+            p = min(max(1, page), total_pages)
             extra = []
+            if node.get("parent") is not None:
+                extra.append(f'<link rel="up" href="{xml_escape(self._folder_href(origin, node["parent"]))}" type="application/atom+xml;profile=opds-catalog;kind=navigation"/>')
             if p > 1:
-                extra.append(f'<link rel="previous" href="{xml_escape(purl(p - 1))}" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>')
+                extra.append(f'<link rel="previous" href="{xml_escape(purl(p - 1))}" type="application/atom+xml;profile=opds-catalog;kind={kind}"/>')
             if p < total_pages:
-                extra.append(f'<link rel="next" href="{xml_escape(purl(p + 1))}" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>')
+                extra.append(f'<link rel="next" href="{xml_escape(purl(p + 1))}" type="application/atom+xml;profile=opds-catalog;kind={kind}"/>')
 
             lbl = f" ({p}/{total_pages})" if total_pages > 1 else ""
-            hdr = self._feed_header(f"{fid}:p{p}", f"{title}{lbl}", purl(p), origin, "acquisition", extra)
-            body = "\n".join(self._book_entry(b, origin) for b in sl)
-            self._send_atom(f"{hdr}\n{body}\n</feed>", "acquisition")
+            fid = f"urn:xteink:folder:{node['path']}:p{p}" if node["path"] else f"urn:xteink:opds:root:p{p}"
+            hdr = self._feed_header(fid, f"{node['name']}{lbl}", purl(p), origin, kind, extra)
+            entries = []
+            if p == 1:
+                for sp in subs:
+                    if sp in folders:
+                        entries.append(self._folder_entry(folders[sp], origin))
+            if has_books:
+                for idx in bidx[(p - 1) * page_size : p * page_size]:
+                    entries.append(self._book_entry(books[idx], origin))
+            self._send_atom(f"{hdr}\n" + "\n".join(entries) + "\n</feed>", kind)
 
         def do_GET(self):
             if not self._check_auth():
@@ -228,110 +227,42 @@ def make_handler(catalog: dict, dist_dir: Path, auth_user: str, auth_pass: str):
                 self._send_bytes(200, "application/opensearchdescription+xml; charset=utf-8", xml.encode("utf-8"))
                 return
 
-            if raw_path in ("/", "/opds"):
-                authors = get_authors()
-                cols = get_groups("collections")
-                tags = get_groups("tags")
-                hdr = self._feed_header("urn:xteink:opds:root", catalog["title"], f"{origin}/opds", origin, "navigation")
-                entries = "\n".join([
-                    self._nav_entry("urn:xteink:opds:all", f"Todos los libros ({len(books)})", "Catálogo completo A-Z", f"{origin}/opds/all", "acquisition"),
-                    self._nav_entry("urn:xteink:opds:authors", f"Por Autor ({len(authors)})", "Agrupados por inicial", f"{origin}/opds/authors", "navigation"),
-                    self._nav_entry("urn:xteink:opds:collections", f"Colecciones y Sagas ({len(cols)})", "Super Ficción, Ultramar, Premios…", f"{origin}/opds/collections", "navigation"),
-                    self._nav_entry("urn:xteink:opds:tags", f"Géneros y Etiquetas ({len(tags)})", "Ciencia Ficción, Novela, Relatos…", f"{origin}/opds/tags", "navigation"),
-                    self._nav_entry("urn:xteink:opds:recent", "Añadidos recientemente", "Últimos incorporados", f"{origin}/opds/recent", "acquisition"),
-                ])
-                self._send_atom(f"{hdr}\n{entries}\n</feed>", "navigation")
-                return
-
-            if raw_path == "/opds/all":
-                self._paginated("urn:xteink:opds:all", "Todos los libros", books, page, f"{origin}/opds/all", origin)
-                return
-
-            if raw_path == "/opds/recent":
-                rec = sorted(books, key=lambda b: b.get("updated", ""), reverse=True)
-                self._paginated("urn:xteink:opds:recent", "Añadidos recientemente", rec, page, f"{origin}/opds/recent", origin)
-                return
-
-            if raw_path == "/opds/authors":
-                lmap = {}
-                for a in get_authors():
-                    ch = (a["sort"][0] if a["sort"] else "#").upper()
-                    L = ch if "A" <= ch <= "Z" else "#"
-                    lmap.setdefault(L, []).append(a)
-                hdr = self._feed_header("urn:xteink:opds:authors", "Autores (A-Z)", f"{origin}/opds/authors", origin, "navigation")
-                entries = "\n".join(
-                    self._nav_entry(
-                        f"urn:xteink:opds:authors:letter:{L}",
-                        f"{L} ({len(lst)} autores · {sum(len(a['books']) for a in lst)} libros)",
-                        ", ".join(a["name"] for a in lst[:4]),
-                        f"{origin}/opds/authors/letter/{quote(L)}",
-                    )
-                    for L, lst in sorted(lmap.items())
-                )
-                self._send_atom(f"{hdr}\n{entries}\n</feed>", "navigation")
-                return
-
-            if raw_path.startswith("/opds/authors/letter/"):
-                L = unquote(raw_path[len("/opds/authors/letter/") :]).upper()
-                alist = [a for a in get_authors() if ((a["sort"][0].upper() if a["sort"] else "#") if (a["sort"] and "a" <= a["sort"][0].lower() <= "z") else "#") == L]
-                hdr = self._feed_header(f"urn:xteink:opds:authors:letter:{L}", f"Autores — {L}", f"{origin}/opds/authors/letter/{quote(L)}", origin, "navigation")
-                entries = "\n".join(
-                    self._nav_entry(f"urn:xteink:opds:author:{a['slug']}", f"{a['displaySort']} ({len(a['books'])})", f"{len(a['books'])} libros de {a['name']}", f"{origin}/opds/author/{quote(a['slug'])}", "acquisition")
-                    for a in alist
-                )
-                self._send_atom(f"{hdr}\n{entries}\n</feed>", "navigation")
-                return
-
-            if raw_path.startswith("/opds/author/"):
-                slug = unquote(raw_path[len("/opds/author/") :])
-                flt = [b for b in books if b["author_slug"] == slug]
-                name = flt[0]["author"] if flt else slug
-                self._paginated(f"urn:xteink:opds:author:{slug}", name, flt, page, f"{origin}/opds/author/{quote(slug)}", origin)
-                return
-
-            if raw_path == "/opds/collections":
-                groups = get_groups("collections")
-                hdr = self._feed_header("urn:xteink:opds:collections", "Colecciones y Sagas", f"{origin}/opds/collections", origin, "navigation")
-                entries = "\n".join(
-                    self._nav_entry(f"urn:xteink:opds:collection:{n}", f"{n} ({len(lst)})", f"{len(lst)} libros", f"{origin}/opds/collection/{quote(n)}", "acquisition")
-                    for n, lst in groups
-                )
-                self._send_atom(f"{hdr}\n{entries}\n</feed>", "navigation")
-                return
-
-            if raw_path.startswith("/opds/collection/"):
-                name = unquote(raw_path[len("/opds/collection/") :])
-                flt = [b for b in books if name in b.get("collections", [])]
-                self._paginated(f"urn:xteink:opds:collection:{name}", name, flt, page, f"{origin}/opds/collection/{quote(name)}", origin)
-                return
-
-            if raw_path == "/opds/tags":
-                groups = get_groups("tags")
-                hdr = self._feed_header("urn:xteink:opds:tags", "Géneros y Etiquetas", f"{origin}/opds/tags", origin, "navigation")
-                entries = "\n".join(
-                    self._nav_entry(f"urn:xteink:opds:tag:{n}", f"{n} ({len(lst)})", f"{len(lst)} libros", f"{origin}/opds/tag/{quote(n)}", "acquisition")
-                    for n, lst in groups
-                )
-                self._send_atom(f"{hdr}\n{entries}\n</feed>", "navigation")
-                return
-
-            if raw_path.startswith("/opds/tag/"):
-                name = unquote(raw_path[len("/opds/tag/") :])
-                flt = [b for b in books if name in b.get("tags", [])]
-                self._paginated(f"urn:xteink:opds:tag:{name}", name, flt, page, f"{origin}/opds/tag/{quote(name)}", origin)
-                return
-
             if raw_path == "/opds/search":
                 q = (qs.get("q", [""])[0] or "").strip()
                 terms = norm_search(q).split()
-                flt = []
-                if terms:
-                    for b in books:
-                        hay = norm_search(f"{b['title']} {b['author']} {b.get('series','')} {' '.join(b.get('collections',[]))} {' '.join(b.get('tags',[]))}")
-                        if all(t in hay for t in terms):
-                            flt.append(b)
+                flt = [
+                    b for b in books
+                    if terms and all(t in norm_search(f"{b['title']} {b['author']} {b.get('folder','')} {b.get('filename','')}") for t in terms)
+                ]
+                total_pages = max(1, math.ceil(len(flt) / page_size))
+                p = min(max(1, page), total_pages)
+                sl = flt[(p - 1) * page_size : p * page_size]
                 base = f"{origin}/opds/search?q={quote(q)}" if q else f"{origin}/opds/search"
-                self._paginated(f"urn:xteink:opds:search:{q}", f"Buscar: {q} ({len(flt)})" if q else "Búsqueda", flt, page, base, origin)
+                sep = "&" if "?" in base else "?"
+                purl = lambda n: f"{base}{sep}page={n}" if n > 1 else base
+                extra = []
+                if p > 1:
+                    extra.append(f'<link rel="previous" href="{xml_escape(purl(p - 1))}" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>')
+                if p < total_pages:
+                    extra.append(f'<link rel="next" href="{xml_escape(purl(p + 1))}" type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>')
+                lbl = f" ({p}/{total_pages})" if total_pages > 1 else ""
+                title = f"Buscar: {q} ({len(flt)}){lbl}" if q else "Búsqueda"
+                hdr = self._feed_header(f"urn:xteink:opds:search:{q}:p{p}", title, purl(p), origin, "acquisition", extra)
+                body = "\n".join(self._book_entry(b, origin) for b in sl)
+                self._send_atom(f"{hdr}\n{body}\n</feed>", "acquisition")
+                return
+
+            if raw_path in ("/", "/opds"):
+                self._render_folder(folders[""], page, origin)
+                return
+
+            if raw_path.startswith("/opds/folder/"):
+                fp = decode_folder_path(raw_path[len("/opds/folder/") :])
+                node = folders.get(fp)
+                if not node:
+                    self._send_bytes(404, "text/plain", b"Carpeta no encontrada")
+                    return
+                self._render_folder(node, page, origin)
                 return
 
             self._send_bytes(404, "text/plain", b"Not Found")
@@ -340,11 +271,11 @@ def make_handler(catalog: dict, dist_dir: Path, auth_user: str, auth_pass: str):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Servidor OPDS local de prueba para Xteink.")
+    parser = argparse.ArgumentParser(description="Servidor OPDS local por carpetas para Xteink.")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--user", default="", help="Usuario opcional para probar Basic Auth")
-    parser.add_argument("--password", default="", help="Contraseña opcional para probar Basic Auth")
+    parser.add_argument("--user", default="")
+    parser.add_argument("--password", default="")
     args = parser.parse_args()
 
     cat_path = DIST_DIR / "catalog.json"
@@ -361,10 +292,6 @@ def main():
     print("=" * 60)
     print(f"  URL en este PC   : http://127.0.0.1:{args.port}/opds")
     print(f"  URL en tu Xteink : http://{lan_ip}:{args.port}/opds")
-    if args.user and args.password:
-        print(f"  Basic Auth       : ACTIVA (usuario: {args.user})")
-    else:
-        print("  Basic Auth       : desactivada (usa --user y --password para probarla)")
     print("  Pulsa Ctrl+C para detener.")
     try:
         srv.serve_forever()

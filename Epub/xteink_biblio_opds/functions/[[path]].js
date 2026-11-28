@@ -1,10 +1,13 @@
 /**
- * Cloudflare Pages Function — Servidor OPDS 1.2 + OpenSearch + HTTP Basic Auth
- * Optimizado para lectores e-ink con poca RAM (Xteink X3 / X4 / X4 Pro + CrossPoint).
+ * Cloudflare Pages Function — Servidor OPDS 1.2 por carpetas exactas + OpenSearch + HTTP Basic Auth
+ * Optimizado para lectores e-ink (Xteink X3 / X4 / X4 Pro + CrossPoint).
+ *
+ * Muestra únicamente las carpetas y libros tal como están en la biblioteca fuente,
+ * sin categorías ni agrupaciones inventadas.
  *
  * Variables de entorno (Cloudflare Pages -> Settings -> Environment Variables):
- *   OPDS_USER  : Usuario HTTP Basic Auth (recomendado para mantener la biblioteca privada)
- *   OPDS_PASS  : Contraseña HTTP Basic Auth
+ *   OPDS_USER : Usuario HTTP Basic Auth
+ *   OPDS_PASS : Contraseña HTTP Basic Auth
  */
 
 let cachedCatalog = null;
@@ -25,6 +28,22 @@ function normalizeSearch(str) {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .trim();
+}
+
+function encodeFolderPath(path) {
+  return path
+    .split("/")
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+}
+
+function decodeFolderPath(raw) {
+  return raw
+    .split("/")
+    .filter(Boolean)
+    .map((seg) => decodeURIComponent(seg))
+    .join("/");
 }
 
 function timingSafeEqual(a, b) {
@@ -97,6 +116,10 @@ function atomResponse(xml, kind = "navigation") {
   });
 }
 
+function folderHref(origin, folderPath) {
+  return folderPath ? `${origin}/opds/folder/${encodeFolderPath(folderPath)}` : `${origin}/opds`;
+}
+
 function buildFeedHeader({ id, title, updated, selfUrl, origin, kind, extraLinks = [] }) {
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -116,14 +139,20 @@ function buildFeedHeader({ id, title, updated, selfUrl, origin, kind, extraLinks
   return lines.join("\n");
 }
 
-function navEntry({ id, title, subtitle, href, updated, kind = "navigation" }) {
+function folderEntry(node, origin, updated) {
+  const hasBooks = (node.book_indices || []).length > 0;
+  const hasSubs = (node.subfolders || []).length > 0;
+  const kind = hasBooks && !hasSubs ? "acquisition" : "navigation";
+  const countTxt = `${node.total_books} ${node.total_books === 1 ? "libro" : "libros"}`;
+  const subTxt = hasSubs ? ` · ${node.subfolders.length} carpetas` : "";
+
   return [
     "  <entry>",
-    `    <id>${xmlEscape(id)}</id>`,
-    `    <title>${xmlEscape(title)}</title>`,
+    `    <id>${xmlEscape("urn:xteink:folder:" + node.path)}</id>`,
+    `    <title>${xmlEscape(`${node.name} (${node.total_books})`)}</title>`,
     `    <updated>${xmlEscape(updated)}</updated>`,
-    `    <content type="text">${xmlEscape(subtitle)}</content>`,
-    `    <link rel="subsection" href="${xmlEscape(href)}" type="application/atom+xml;profile=opds-catalog;kind=${kind}"/>`,
+    `    <content type="text">${xmlEscape(countTxt + subTxt)}</content>`,
+    `    <link rel="subsection" href="${xmlEscape(folderHref(origin, node.path))}" type="application/atom+xml;profile=opds-catalog;kind=${kind}"/>`,
     "  </entry>",
   ].join("\n");
 }
@@ -138,22 +167,12 @@ function bookEntry(book, origin) {
     `    <dc:language>${xmlEscape(book.language || "es")}</dc:language>`,
   ];
 
-  const metaBits = [];
-  if (book.series) {
-    metaBits.push(book.series_index ? `${book.series} #${book.series_index}` : book.series);
-  }
-  if (book.size) {
-    metaBits.push(`${Math.max(1, Math.round(book.size / 1024))} KB`);
-  }
+  const sizeKb = book.size ? `${Math.max(1, Math.round(book.size / 1024))} KB` : "";
   const summaryParts = [];
-  if (metaBits.length) summaryParts.push(`[${metaBits.join(" · ")}]`);
+  if (sizeKb) summaryParts.push(`[${sizeKb}]`);
   if (book.summary) summaryParts.push(book.summary);
   if (summaryParts.length) {
     lines.push(`    <summary type="text">${xmlEscape(summaryParts.join(" "))}</summary>`);
-  }
-
-  for (const tag of book.tags || []) {
-    lines.push(`    <category term="${xmlEscape(tag)}" label="${xmlEscape(tag)}"/>`);
   }
 
   if (book.cover) {
@@ -170,17 +189,101 @@ function bookEntry(book, origin) {
   return lines.join("\n");
 }
 
-function paginatedAcquisitionFeed({ id, title, books, page, pageSize, baseUrl, origin, updated }) {
-  const total = books.length;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const safePage = Math.min(Math.max(1, page), totalPages);
-  const start = (safePage - 1) * pageSize;
-  const slice = books.slice(start, start + pageSize);
+function renderFolderFeed({ node, catalog, page, origin }) {
+  const folders = catalog.folders || {};
+  const books = catalog.books || [];
+  const pageSize = catalog.page_size || 25;
+  const updated = catalog.updated;
 
+  const subPaths = node.subfolders || [];
+  const bookIndices = node.book_indices || [];
+  const hasBooks = bookIndices.length > 0;
+  const kind = hasBooks && subPaths.length === 0 ? "acquisition" : "navigation";
+
+  const baseUrl = folderHref(origin, node.path);
   const pageUrl = (p) => {
     const u = new URL(baseUrl);
     if (p > 1) u.searchParams.set("page", String(p));
     else u.searchParams.delete("page");
+    return u.toString();
+  };
+
+  const totalPages = hasBooks ? Math.max(1, Math.ceil(bookIndices.length / pageSize)) : 1;
+  const safePage = Math.min(Math.max(1, page), totalPages);
+
+  const extraLinks = [];
+  if (node.parent !== null && node.parent !== undefined) {
+    extraLinks.push(
+      `<link rel="up" href="${xmlEscape(folderHref(origin, node.parent))}" type="application/atom+xml;profile=opds-catalog;kind=navigation"/>`
+    );
+  }
+  if (safePage > 1) {
+    extraLinks.push(
+      `<link rel="previous" href="${xmlEscape(pageUrl(safePage - 1))}" type="application/atom+xml;profile=opds-catalog;kind=${kind}"/>`
+    );
+  }
+  if (safePage < totalPages) {
+    extraLinks.push(
+      `<link rel="next" href="${xmlEscape(pageUrl(safePage + 1))}" type="application/atom+xml;profile=opds-catalog;kind=${kind}"/>`
+    );
+  }
+
+  const pageLabel = totalPages > 1 ? ` (${safePage}/${totalPages})` : "";
+  const feedId = node.path ? `urn:xteink:folder:${node.path}:p${safePage}` : `urn:xteink:opds:root:p${safePage}`;
+  const header = buildFeedHeader({
+    id: feedId,
+    title: `${node.name}${pageLabel}`,
+    updated,
+    selfUrl: pageUrl(safePage),
+    origin,
+    kind,
+    extraLinks,
+  });
+
+  const entries = [];
+  // Mostrar subcarpetas en la página 1
+  if (safePage === 1) {
+    for (const sp of subPaths) {
+      if (folders[sp]) {
+        entries.push(folderEntry(folders[sp], origin, updated));
+      }
+    }
+  }
+  // Mostrar libros paginados de esta carpeta
+  if (hasBooks) {
+    const start = (safePage - 1) * pageSize;
+    const slice = bookIndices.slice(start, start + pageSize);
+    for (const idx of slice) {
+      if (books[idx]) {
+        entries.push(bookEntry(books[idx], origin));
+      }
+    }
+  }
+
+  return atomResponse(`${header}\n${entries.join("\n")}\n</feed>`, kind);
+}
+
+function renderSearchFeed({ qRaw, catalog, page, origin }) {
+  const books = catalog.books || [];
+  const pageSize = catalog.page_size || 25;
+  const updated = catalog.updated;
+
+  const terms = normalizeSearch(qRaw).split(/\s+/).filter(Boolean);
+  const filtered = terms.length
+    ? books.filter((b) => {
+        const hay = normalizeSearch(`${b.title} ${b.author} ${b.folder || ""} ${b.filename || ""}`);
+        return terms.every((t) => hay.includes(t));
+      })
+    : [];
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const slice = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const pageUrl = (p) => {
+    const u = new URL(`${origin}/opds/search`);
+    if (qRaw) u.searchParams.set("q", qRaw);
+    if (p > 1) u.searchParams.set("page", String(p));
     return u.toString();
   };
 
@@ -196,9 +299,10 @@ function paginatedAcquisitionFeed({ id, title, books, page, pageSize, baseUrl, o
     );
   }
 
+  const title = qRaw ? `Buscar: ${qRaw} (${filtered.length})` : "Búsqueda";
   const pageLabel = totalPages > 1 ? ` (${safePage}/${totalPages})` : "";
   const header = buildFeedHeader({
-    id: `${id}:p${safePage}`,
+    id: `urn:xteink:opds:search:${qRaw}:p${safePage}`,
     title: `${title}${pageLabel}`,
     updated,
     selfUrl: pageUrl(safePage),
@@ -238,6 +342,14 @@ function htmlLandingPage(origin, catalog, isProtected) {
     ? '<span class="badge ok">Privada (HTTP Basic Auth activa)</span>'
     : '<span class="badge warn">Sin contraseña (configura OPDS_USER y OPDS_PASS en Cloudflare)</span>';
 
+  const rootNode = (catalog.folders || {})[""] || { subfolders: [] };
+  const folderItems = (rootNode.subfolders || [])
+    .map((sp) => {
+      const f = catalog.folders[sp];
+      return `<li><a href="${xmlEscape(folderHref(origin, sp))}">${xmlEscape(f.name)}</a> (${f.total_books} libros)</li>`;
+    })
+    .join("\n");
+
   const html = `<!doctype html>
 <html lang="es">
 <head>
@@ -265,14 +377,11 @@ function htmlLandingPage(origin, catalog, isProtected) {
       ${authBadge}
       <h1>${xmlEscape(catalog.title)}</h1>
       <p class="muted">${xmlEscape(catalog.subtitle)} · <strong>${catalog.book_count} libros</strong></p>
-      <p>URL OPDS para configurar en tu <strong>Xteink / CrossPoint</strong>:</p>
+      <p>URL OPDS para tu <strong>Xteink / CrossPoint</strong>:</p>
       <code>${xmlEscape(opdsUrl)}</code>
+      <p style="margin-top:16px;margin-bottom:6px"><strong>Carpetas:</strong></p>
       <ul>
-        <li><a href="/opds">Feed raíz OPDS (XML)</a></li>
-        <li><a href="/opds/all">Todos los libros (A-Z)</a></li>
-        <li><a href="/opds/authors">Por autor</a></li>
-        <li><a href="/opds/collections">Por colección</a></li>
-        <li><a href="/opds/tags">Por género / etiqueta</a></li>
+        ${folderItems}
       </ul>
     </div>
   </div>
@@ -283,36 +392,6 @@ function htmlLandingPage(origin, catalog, isProtected) {
     status: 200,
     headers: { "Content-Type": "text/html; charset=utf-8" },
   });
-}
-
-function getAuthorsMap(books) {
-  const map = new Map();
-  for (const b of books) {
-    const key = b.author_slug;
-    if (!map.has(key)) {
-      map.set(key, {
-        slug: key,
-        name: b.author,
-        sort: b.author_sort || b.author.toLowerCase(),
-        displaySort: b.author_display_sort || b.author,
-        books: [],
-      });
-    }
-    map.get(key).books.push(b);
-  }
-  return Array.from(map.values()).sort((a, b) => a.sort.localeCompare(b.sort));
-}
-
-function getGroupsMap(books, field) {
-  const map = new Map();
-  for (const b of books) {
-    for (const val of b[field] || []) {
-      if (!val) continue;
-      if (!map.has(val)) map.set(val, []);
-      map.get(val).push(b);
-    }
-  }
-  return Array.from(map.entries()).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
 }
 
 export async function onRequest(context) {
@@ -326,7 +405,7 @@ export async function onRequest(context) {
   const origin = url.origin;
   const rawPath = url.pathname.replace(/\/+$/, "") || "/";
 
-  // Servir archivos estáticos protegidos (EPUBs y portadas) directamente desde Pages Assets
+  // Servir archivos estáticos protegidos (EPUBs y portadas)
   if (rawPath.startsWith("/books/") || rawPath.startsWith("/covers/")) {
     const assetRes = await env.ASSETS.fetch(request);
     if (!assetRes.ok) return assetRes;
@@ -339,320 +418,45 @@ export async function onRequest(context) {
     return new Response(assetRes.body, { status: assetRes.status, headers });
   }
 
-  // Bloquear descarga directa innecesaria de archivos internos si alguien los pide
   if (rawPath === "/catalog.json") {
     return env.ASSETS.fetch(request);
   }
 
   const catalog = await loadCatalog(request, env);
-  const books = catalog.books || [];
-  const pageSize = catalog.page_size || 25;
+  const folders = catalog.folders || {};
   const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
 
-  // Raíz: HTML para navegadores humanos, OPDS XML para lectores e-ink
   if (rawPath === "/") {
     const accept = (request.headers.get("Accept") || "").toLowerCase();
     if (accept.includes("text/html") && !accept.includes("application/atom+xml")) {
       return htmlLandingPage(origin, catalog, auth.protected);
     }
-    // Si un lector OPDS apunta directo a "/", servir el feed raíz OPDS
   }
 
   if (rawPath === "/opds/opensearch.xml") {
     return openSearchXml(origin, catalog);
   }
 
-  // 1. Feed raíz de navegación
-  if (rawPath === "/" || rawPath === "/opds") {
-    const authorsCount = getAuthorsMap(books).length;
-    const colsCount = getGroupsMap(books, "collections").length;
-    const tagsCount = getGroupsMap(books, "tags").length;
-
-    const header = buildFeedHeader({
-      id: "urn:xteink:opds:root",
-      title: catalog.title,
-      updated: catalog.updated,
-      selfUrl: `${origin}/opds`,
-      origin,
-      kind: "navigation",
-    });
-
-    const entries = [
-      navEntry({
-        id: "urn:xteink:opds:all",
-        title: `Todos los libros (${books.length})`,
-        subtitle: "Catálogo completo ordenado alfabéticamente por título",
-        href: `${origin}/opds/all`,
-        updated: catalog.updated,
-        kind: "acquisition",
-      }),
-      navEntry({
-        id: "urn:xteink:opds:authors",
-        title: `Por Autor (${authorsCount})`,
-        subtitle: "Explorar libros agrupados por inicial del apellido",
-        href: `${origin}/opds/authors`,
-        updated: catalog.updated,
-        kind: "navigation",
-      }),
-      navEntry({
-        id: "urn:xteink:opds:collections",
-        title: `Colecciones y Sagas (${colsCount})`,
-        subtitle: "Super Ficción, Ultramar, Premios, Sagas y Relatos cortos",
-        href: `${origin}/opds/collections`,
-        updated: catalog.updated,
-        kind: "navigation",
-      }),
-      navEntry({
-        id: "urn:xteink:opds:tags",
-        title: `Géneros y Etiquetas (${tagsCount})`,
-        subtitle: "Ciencia Ficción, Novela, Relatos, Fantasía, Humor…",
-        href: `${origin}/opds/tags`,
-        updated: catalog.updated,
-        kind: "navigation",
-      }),
-      navEntry({
-        id: "urn:xteink:opds:recent",
-        title: "Añadidos recientemente",
-        subtitle: "Últimos libros incorporados a la biblioteca",
-        href: `${origin}/opds/recent`,
-        updated: catalog.updated,
-        kind: "acquisition",
-      }),
-    ].join("\n");
-
-    return atomResponse(`${header}\n${entries}\n</feed>`, "navigation");
-  }
-
-  // 2. Todos los libros (A-Z)
-  if (rawPath === "/opds/all") {
-    return paginatedAcquisitionFeed({
-      id: "urn:xteink:opds:all",
-      title: "Todos los libros",
-      books,
-      page,
-      pageSize,
-      baseUrl: `${origin}/opds/all`,
-      origin,
-      updated: catalog.updated,
-    });
-  }
-
-  // 3. Añadidos recientemente
-  if (rawPath === "/opds/recent") {
-    const recent = [...books].sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
-    return paginatedAcquisitionFeed({
-      id: "urn:xteink:opds:recent",
-      title: "Añadidos recientemente",
-      books: recent,
-      page,
-      pageSize,
-      baseUrl: `${origin}/opds/recent`,
-      origin,
-      updated: catalog.updated,
-    });
-  }
-
-  // 4. Autores agrupados por inicial (A-Z) -> evita feeds enormes en el ESP32
-  if (rawPath === "/opds/authors") {
-    const authors = getAuthorsMap(books);
-    const letterMap = new Map();
-    for (const a of authors) {
-      const ch = (a.sort[0] || "#").toUpperCase();
-      const letter = /[A-Z]/.test(ch) ? ch : "#";
-      if (!letterMap.has(letter)) letterMap.set(letter, []);
-      letterMap.get(letter).push(a);
-    }
-    const letters = Array.from(letterMap.keys()).sort();
-
-    const header = buildFeedHeader({
-      id: "urn:xteink:opds:authors",
-      title: "Autores (A-Z)",
-      updated: catalog.updated,
-      selfUrl: `${origin}/opds/authors`,
-      origin,
-      kind: "navigation",
-    });
-
-    const entries = letters
-      .map((L) => {
-        const list = letterMap.get(L);
-        const totalBooks = list.reduce((acc, a) => acc + a.books.length, 0);
-        return navEntry({
-          id: `urn:xteink:opds:authors:letter:${L}`,
-          title: `${L} (${list.length} autores · ${totalBooks} libros)`,
-          subtitle: list.slice(0, 4).map((a) => a.name).join(", "),
-          href: `${origin}/opds/authors/letter/${encodeURIComponent(L)}`,
-          updated: catalog.updated,
-          kind: "navigation",
-        });
-      })
-      .join("\n");
-
-    return atomResponse(`${header}\n${entries}\n</feed>`, "navigation");
-  }
-
-  // 4b. Autores por inicial concreta
-  if (rawPath.startsWith("/opds/authors/letter/")) {
-    const letter = decodeURIComponent(rawPath.slice("/opds/authors/letter/".length)).toUpperCase();
-    const authors = getAuthorsMap(books).filter((a) => {
-      const ch = (a.sort[0] || "#").toUpperCase();
-      return (/[A-Z]/.test(ch) ? ch : "#") === letter;
-    });
-
-    const header = buildFeedHeader({
-      id: `urn:xteink:opds:authors:letter:${letter}`,
-      title: `Autores — ${letter}`,
-      updated: catalog.updated,
-      selfUrl: `${origin}/opds/authors/letter/${encodeURIComponent(letter)}`,
-      origin,
-      kind: "navigation",
-    });
-
-    const entries = authors
-      .map((a) =>
-        navEntry({
-          id: `urn:xteink:opds:author:${a.slug}`,
-          title: `${a.displaySort} (${a.books.length})`,
-          subtitle: `${a.books.length} ${a.books.length === 1 ? "libro" : "libros"} de ${a.name}`,
-          href: `${origin}/opds/author/${encodeURIComponent(a.slug)}`,
-          updated: catalog.updated,
-          kind: "acquisition",
-        })
-      )
-      .join("\n");
-
-    return atomResponse(`${header}\n${entries}\n</feed>`, "navigation");
-  }
-
-  // 4c. Libros de un autor
-  if (rawPath.startsWith("/opds/author/")) {
-    const slug = decodeURIComponent(rawPath.slice("/opds/author/".length));
-    const filtered = books.filter((b) => b.author_slug === slug);
-    const authorName = filtered[0]?.author || slug;
-    return paginatedAcquisitionFeed({
-      id: `urn:xteink:opds:author:${slug}`,
-      title: authorName,
-      books: filtered,
-      page,
-      pageSize,
-      baseUrl: `${origin}/opds/author/${encodeURIComponent(slug)}`,
-      origin,
-      updated: catalog.updated,
-    });
-  }
-
-  // 5. Colecciones
-  if (rawPath === "/opds/collections") {
-    const groups = getGroupsMap(books, "collections");
-    const header = buildFeedHeader({
-      id: "urn:xteink:opds:collections",
-      title: "Colecciones y Sagas",
-      updated: catalog.updated,
-      selfUrl: `${origin}/opds/collections`,
-      origin,
-      kind: "navigation",
-    });
-
-    const entries = groups
-      .map(([name, list]) =>
-        navEntry({
-          id: `urn:xteink:opds:collection:${name}`,
-          title: `${name} (${list.length})`,
-          subtitle: `${list.length} libros en ${name}`,
-          href: `${origin}/opds/collection/${encodeURIComponent(name)}`,
-          updated: catalog.updated,
-          kind: "acquisition",
-        })
-      )
-      .join("\n");
-
-    return atomResponse(`${header}\n${entries}\n</feed>`, "navigation");
-  }
-
-  if (rawPath.startsWith("/opds/collection/")) {
-    const name = decodeURIComponent(rawPath.slice("/opds/collection/".length));
-    const filtered = books.filter((b) => (b.collections || []).includes(name));
-    return paginatedAcquisitionFeed({
-      id: `urn:xteink:opds:collection:${name}`,
-      title: name,
-      books: filtered,
-      page,
-      pageSize,
-      baseUrl: `${origin}/opds/collection/${encodeURIComponent(name)}`,
-      origin,
-      updated: catalog.updated,
-    });
-  }
-
-  // 6. Etiquetas / Géneros
-  if (rawPath === "/opds/tags") {
-    const groups = getGroupsMap(books, "tags");
-    const header = buildFeedHeader({
-      id: "urn:xteink:opds:tags",
-      title: "Géneros y Etiquetas",
-      updated: catalog.updated,
-      selfUrl: `${origin}/opds/tags`,
-      origin,
-      kind: "navigation",
-    });
-
-    const entries = groups
-      .map(([name, list]) =>
-        navEntry({
-          id: `urn:xteink:opds:tag:${name}`,
-          title: `${name} (${list.length})`,
-          subtitle: `${list.length} libros con etiqueta ${name}`,
-          href: `${origin}/opds/tag/${encodeURIComponent(name)}`,
-          updated: catalog.updated,
-          kind: "acquisition",
-        })
-      )
-      .join("\n");
-
-    return atomResponse(`${header}\n${entries}\n</feed>`, "navigation");
-  }
-
-  if (rawPath.startsWith("/opds/tag/")) {
-    const name = decodeURIComponent(rawPath.slice("/opds/tag/".length));
-    const filtered = books.filter((b) => (b.tags || []).includes(name));
-    return paginatedAcquisitionFeed({
-      id: `urn:xteink:opds:tag:${name}`,
-      title: name,
-      books: filtered,
-      page,
-      pageSize,
-      baseUrl: `${origin}/opds/tag/${encodeURIComponent(name)}`,
-      origin,
-      updated: catalog.updated,
-    });
-  }
-
-  // 7. Búsqueda OpenSearch (/opds/search?q=...)
   if (rawPath === "/opds/search") {
     const qRaw = (url.searchParams.get("q") || "").trim();
-    const terms = normalizeSearch(qRaw).split(/\s+/).filter(Boolean);
-    const filtered = terms.length
-      ? books.filter((b) => {
-          const hay = normalizeSearch(
-            `${b.title} ${b.author} ${b.series || ""} ${(b.collections || []).join(" ")} ${(b.tags || []).join(" ")}`
-          );
-          return terms.every((t) => hay.includes(t));
-        })
-      : [];
+    return renderSearchFeed({ qRaw, catalog, page, origin });
+  }
 
-    const searchBase = new URL(`${origin}/opds/search`);
-    if (qRaw) searchBase.searchParams.set("q", qRaw);
+  // Raíz OPDS -> carpetas de primer nivel exactas
+  if (rawPath === "/" || rawPath === "/opds") {
+    const rootNode = folders[""];
+    if (!rootNode) return new Response("Catalog empty", { status: 404 });
+    return renderFolderFeed({ node: rootNode, catalog, page, origin });
+  }
 
-    return paginatedAcquisitionFeed({
-      id: `urn:xteink:opds:search:${qRaw}`,
-      title: qRaw ? `Buscar: ${qRaw} (${filtered.length})` : "Búsqueda",
-      books: filtered,
-      page,
-      pageSize,
-      baseUrl: searchBase.toString(),
-      origin,
-      updated: catalog.updated,
-    });
+  // Subcarpetas exactas: /opds/folder/<ruta>
+  if (rawPath.startsWith("/opds/folder/")) {
+    const folderPath = decodeFolderPath(rawPath.slice("/opds/folder/".length));
+    const node = folders[folderPath];
+    if (!node) {
+      return new Response("Carpeta no encontrada", { status: 404 });
+    }
+    return renderFolderFeed({ node, catalog, page, origin });
   }
 
   return new Response("Not Found", { status: 404 });
