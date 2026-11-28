@@ -831,7 +831,7 @@ class OptimizerModule:
         return {
             "total_files": total,
             "needs_action": heavy_count,
-            "description": f"archivos pesados (>{threshold_mb:.0f} MB) optimizables"
+            "description": f"archivos >{threshold_mb:.0f} MB (informativo)"
         }
 
     def run(
