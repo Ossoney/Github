@@ -78,7 +78,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "opt_3": "Limpiar idiomas",
         "opt_3_d": "Verifica texto real antes de mover a _BORRADOS_IDIOMA",
         "opt_4": "Optimizar EPUBs",
-        "opt_4_d": "Comprime imágenes + guardia DRM/fixed-layout + verifier",
+        "opt_4_d": "PNG-8 + JPG inteligente + umbral >=5% + guardia DRM/verifier",
         "opt_5": "Estadísticas",
         "opt_5_d": "Resumen general de autores, tamaños y formatos",
         "sec_audit": "▸ AUDITORÍA Y NORMALIZACIÓN AVANZADA (EPUBaudit)",
@@ -133,7 +133,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "opt_3": "Clean languages",
         "opt_3_d": "Verifies real body text before moving to _BORRADOS_IDIOMA",
         "opt_4": "Optimize EPUBs",
-        "opt_4_d": "Image compression + DRM/fixed-layout guard + verifier",
+        "opt_4_d": "Smart PNG-8/JPG + >=5% savings gate + DRM/verifier guard",
         "opt_5": "Statistics",
         "opt_5_d": "Overview of authors, sizes, and formats",
         "sec_audit": "▸ ADVANCED AUDIT & NORMALIZATION (EPUBaudit)",
@@ -317,7 +317,23 @@ class EPUBMasterApp:
                     self.cleaner.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
                     self._invalidate_cache()
                 elif choice == '4':
-                    self.optimizer.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
+                    if str(self.lang).lower().startswith("es"):
+                        raw_mb = input("\n  Tamaño mínimo en MB a optimizar (ej. 2 para solo pesados >2 MB, Enter=0 todos): ").strip().replace(",", ".")
+                        nb_opt = input("  ¿Omitir copia ORIGINAL/ para ahorrar espacio en disco? (s/N): ").strip().lower() in ("s", "y")
+                    else:
+                        raw_mb = input("\n  Minimum size in MB to optimize (e.g. 2 for heavy >2 MB only, Enter=0 all): ").strip().replace(",", ".")
+                        nb_opt = input("  Skip ORIGINAL/ backup folder to save disk space? (y/N): ").strip().lower() in ("s", "y")
+                    try:
+                        min_mb = max(0.0, float(raw_mb)) if raw_mb else 0.0
+                    except ValueError:
+                        min_mb = 0.0
+                    self.optimizer.run(
+                        self.folder_path,
+                        dry_run=self.dry_run,
+                        recursive=self.recursive,
+                        backup_originals=not nb_opt,
+                        min_size_mb=min_mb,
+                    )
                     self._invalidate_cache()
                 elif choice == '5':
                     self.stats.run(self.folder_path, recursive=self.recursive)
@@ -387,6 +403,7 @@ class EPUBMasterApp:
         profile: str = "fast",
         levels: Optional[List[int]] = None,
         no_backup: bool = False,
+        min_size_mb: float = 0.0,
     ) -> None:
         """Ejecuta una acción directamente sin menú (modo CLI/headless)."""
         logger.set_folder(self.folder_path)
@@ -400,7 +417,13 @@ class EPUBMasterApp:
         elif act in ('clean-lang', 'idiomas', '3'):
             self.cleaner.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
         elif act in ('optimize', 'optimizar', '4'):
-            self.optimizer.run(self.folder_path, dry_run=self.dry_run, recursive=self.recursive)
+            self.optimizer.run(
+                self.folder_path,
+                dry_run=self.dry_run,
+                recursive=self.recursive,
+                backup_originals=not no_backup,
+                min_size_mb=min_size_mb,
+            )
         elif act in ('stats', 'estadisticas', '5'):
             self.stats.run(self.folder_path, recursive=self.recursive)
         elif act in ('audit', 'auditar', 'a'):
@@ -452,7 +475,8 @@ def main() -> None:
                         help="Acción automática a ejecutar en modo CLI (sin menú interactivo)")
     parser.add_argument("--profile", choices=['fast', 'deep'], default='fast', help="Perfil para --action audit")
     parser.add_argument("--levels", type=str, default='1,2', help="Niveles para --action normalize (ej. 1,2 o 1,2,3,4)")
-    parser.add_argument("--no-backup", action="store_true", help="Omitir carpeta ORIGINAL/ en --action normalize")
+    parser.add_argument("--no-backup", action="store_true", help="Omitir carpeta ORIGINAL/ en --action normalize/optimize/unify-authors")
+    parser.add_argument("--min-size-mb", type=float, default=0.0, help="Tamaño mínimo en MB para --action optimize (ej. 2.0)")
     parser.add_argument("--dry-run", "-d", action="store_true", help="Activa el modo simulación (no modifica archivos)")
     parser.add_argument("--recursive", "-r", action="store_true", help="Escanea también subdirectorios")
 
@@ -469,7 +493,13 @@ def main() -> None:
             print("Error: Para ejecutar en modo CLI con --action debes especificar --folder <ruta>.")
             sys.exit(1)
         lvls = [int(x) for x in args.levels.split(",") if x.strip() in ("1", "2", "3", "4", "5")] or [1, 2]
-        app.run_cli_action(args.action, profile=args.profile, levels=lvls, no_backup=args.no_backup)
+        app.run_cli_action(
+            args.action,
+            profile=args.profile,
+            levels=lvls,
+            no_backup=args.no_backup,
+            min_size_mb=max(0.0, args.min_size_mb),
+        )
     else:
         app.start()
 

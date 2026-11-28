@@ -29,6 +29,10 @@ EXCLUDED_DIRS: Set[str] = {
 DEFAULT_CONFIG: Dict[str, Any] = {
     "quality_compression": 75,
     "max_image_width": 1000,
+    "min_savings_pct": 5.0,
+    "min_savings_kb": 50,
+    "enable_png_quantize": True,
+    "enable_font_subset": True,
     "umbral_similitud": 0.85,
     "recursive_scan": False,
     "diagnostics_cache_ttl": 30,
