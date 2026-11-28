@@ -73,7 +73,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "lbl_authors": "Autores",
         "sec_manage": "▸ GESTIÓN Y LIMPIEZA",
         "opt_1": "Renombrar archivos",
-        "opt_1_d": "Apellido, Nombre - Título / VV.AA.",
+        "opt_1_d": "Apellido, Nombre - Título / VV.AA. + unificar autores y [Serie]",
         "opt_2": "Gestionar duplicados",
         "opt_2_d": "Auto-versiones + Revisor HTML interactivo",
         "opt_3": "Limpiar idiomas",
@@ -130,7 +130,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "lbl_authors": "Authors",
         "sec_manage": "▸ MANAGEMENT & CLEANUP",
         "opt_1": "Rename files",
-        "opt_1_d": "Last, First - Title / VV.AA.",
+        "opt_1_d": "Last, First - Title / VV.AA. + unify authors & [Series]",
         "opt_2": "Manage duplicates",
         "opt_2_d": "Auto-versions + interactive HTML Reviewer",
         "opt_3": "Clean languages",
@@ -299,7 +299,6 @@ class EPUBMasterApp:
             print(f"\n  {_UI.BOLD}{_UI.MAGENTA}{self._t('sec_audit')}{_UI.RESET}")
             print(f"    {_UI.MAGENTA}[A]{_UI.RESET} {self._t('opt_a'):<24} {_UI.DIM}{self._t('opt_a_d')}{_UI.RESET}")
             print(f"    {_UI.MAGENTA}[N]{_UI.RESET} {self._t('opt_n'):<24} {_UI.DIM}{self._t('opt_n_d')}{_UI.RESET}")
-            print(f"    {_UI.MAGENTA}[U]{_UI.RESET} {self._t('opt_u'):<24} {_UI.DIM}{self._t('opt_u_d')}{_UI.RESET}")
             print(f"    {_UI.MAGENTA}[C]{_UI.RESET} {self._t('opt_c'):<24} {_UI.DIM}{self._t('opt_c_d')}{_UI.RESET}")
 
             print(f"\n  {_UI.BOLD}{_UI.GRAY}{self._t('sec_ctrl')}{_UI.RESET}")

@@ -396,6 +396,22 @@ class RenamerModule:
         else:
             print(f"\nFinalizado. {count_ok} renombrados (originales en '{CARPETA_ORIGINAL}/'){vvaa_msg}, {count_doubt} a DOUBT, {count_err} errores.")
 
+        # Fase integrada: unificación de variantes de autor, prefijos [Serie] y etiquetas basura
+        try:
+            from .author_unifier import AuthorUnifierModule
+            unifier = AuthorUnifierModule()
+            print("\nComprobando unificación de autores, prefijos [Serie] y etiquetas basura...")
+            unifier.run(
+                folder,
+                dry_run=dry_run,
+                recursive=is_rec,
+                backup_originals=True,
+                auto_confirm=True,
+            )
+        except Exception as e:
+            logger.log(f"Aviso en unificación integrada de autores: {e}")
+            print(f"[Aviso] No se pudo ejecutar la unificación de autores integrada: {e}")
+
     def restore_originals(self, folder_path: Union[str, Path], dry_run: bool = False) -> None:
         """
         Restaura los archivos originales respaldados en ORIGINAL/ preservando exactamente
