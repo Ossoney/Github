@@ -397,6 +397,7 @@ class DupeFinderModule:
             html_out = export_dupes_html_reviewer(manual_groups, folder_path)
             print(f"✓ Revisor interactivo generado en: {html_out}")
             try:
+                import os
                 if hasattr(os, "startfile"):
                     os.startfile(str(html_out))
                 else:
