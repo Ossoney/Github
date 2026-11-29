@@ -201,9 +201,10 @@ class DupeFinderModule:
         if len1 == 0 or len2 == 0:
             return False
 
-        # Guardia de volúmenes/tomos distintos: 'Más Allá 17' vs '18' o 'Tomo I' vs 'Tomo II'
-        nums1 = re.findall(r'\d+', t1_clean)
-        nums2 = re.findall(r'\d+', t2_clean)
+        # Guardia de volúmenes/tomos distintos: 'Más Allá 17' vs '18', '01' vs '02' o 'Tomo I' vs 'II'
+        # (usando int() para que '01' y '1' sí se reconozcan como el mismo volumen)
+        nums1 = [int(n) for n in re.findall(r'\d+', t1_clean)]
+        nums2 = [int(n) for n in re.findall(r'\d+', t2_clean)]
         if nums1 != nums2:
             return False
         rom1 = [r.lower() for r in ROMAN_TOKEN_RE.findall(t1_clean)]
