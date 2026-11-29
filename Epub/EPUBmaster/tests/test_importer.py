@@ -116,6 +116,8 @@ class TestBatchImporter(unittest.TestCase):
                 recursive_source=True,
                 recursive_target=False,
                 no_backup=True,
+                enrich_online=False,
+                open_reviewer=False,
             )
             self.assertTrue(res["ok"])
             self.assertEqual(res["imported"], 2)

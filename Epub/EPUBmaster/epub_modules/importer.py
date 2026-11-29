@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import time
+import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
@@ -94,6 +95,22 @@ def _find_staging_epubs(source: Path, recursive: bool = True) -> List[Path]:
     return results
 
 
+def _cleanup_empty_dirs(root: Path) -> int:
+    """Elimina subcarpetas vacías dentro de la carpeta de entrada tras mover los EPUBs."""
+    removed = 0
+    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+        p = Path(dirpath)
+        if p.resolve() == root.resolve():
+            continue
+        if not dirnames and not filenames:
+            try:
+                p.rmdir()
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
 def _validate_folders(source: Path, target: Path) -> Optional[str]:
     if not source.is_dir():
         return f"La carpeta de libros nuevos no existe: {source}"
@@ -128,6 +145,8 @@ class BatchImporterModule:
         recursive_target: Optional[bool] = None,
         no_backup: bool = True,
         keep_spanish_only: bool = True,
+        enrich_online: bool = True,
+        open_reviewer: bool = True,
     ) -> Dict[str, Any]:
         t0 = time.time()
         source = Path(source_folder).resolve()
@@ -206,13 +225,39 @@ class BatchImporterModule:
         if AUDIT_AVAILABLE:
             try:
                 print("\n  → [1/3] Normalizando estructura, metadatos ePubLibre y contenido (L1–L3)...")
-                AuditNormModule().run_normalize(
-                    str(source),
-                    levels=[1, 2, 3],
-                    dry_run=dry_run,
-                    recursive=recursive_source,
-                    no_backup=no_backup,
-                )
+                if enrich_online and not dry_run:
+                    try:
+                        from audit_modules.utils import get_project_root as _audit_root, load_config as _load_acfg
+                        from norm_modules.runner import run_normalization as _run_norm
+                        _acfg = _load_acfg()
+                        _acfg["recursive_scan"] = recursive_source
+                        _acfg.setdefault("normalizer", {})["no_backup"] = no_backup
+                        _acfg["normalizer"]["enable_online_enrichment"] = True
+                        _run_norm(
+                            folder_path=str(source),
+                            config=_acfg,
+                            levels=[1, 2, 3],
+                            mode="in_place",
+                            dry_run=False,
+                            report_dir=_audit_root() / "reports" / f"import_staging_{int(time.time())}",
+                            show_progress=True,
+                        )
+                    except Exception:
+                        AuditNormModule().run_normalize(
+                            str(source),
+                            levels=[1, 2, 3],
+                            dry_run=dry_run,
+                            recursive=recursive_source,
+                            no_backup=no_backup,
+                        )
+                else:
+                    AuditNormModule().run_normalize(
+                        str(source),
+                        levels=[1, 2, 3],
+                        dry_run=dry_run,
+                        recursive=recursive_source,
+                        no_backup=no_backup,
+                    )
             except Exception as e:
                 print(f"  [Aviso] Normalización L1–L3 omitida por error: {e}")
 
@@ -288,6 +333,12 @@ class BatchImporterModule:
             f"  ✓ Incorporados: {len(moved_paths):,}  |  Ya existentes idénticos: {exact_dupes:,}  |  "
             f"Conflictos de nombre: {name_conflicts:,}  |  Errores: {move_errors:,}"
         )
+
+        cleaned_empty_dirs = 0
+        if not dry_run:
+            cleaned_empty_dirs = _cleanup_empty_dirs(source)
+            if cleaned_empty_dirs:
+                print(f"  · Subcarpetas vacías limpiadas en origen: {cleaned_empty_dirs}")
 
         # =========================================================
         # FASE 3: INTEGRACIÓN GLOBAL RÁPIDA EN TARGET
@@ -371,6 +422,11 @@ class BatchImporterModule:
             if manual_groups:
                 reviewer_html_path = export_dupes_html_reviewer(manual_groups, target)
                 print(f"  · {manual_dupe_groups_cnt} grupo(s) ambiguo(s) nuevo(s) -> Revisor HTML: {reviewer_html_path}")
+                if open_reviewer:
+                    try:
+                        webbrowser.open(reviewer_html_path.resolve().as_uri())
+                    except Exception:
+                        pass
             else:
                 print("  · Sin duplicados ambiguos nuevos.")
 
