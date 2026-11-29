@@ -66,12 +66,22 @@ def _normalize_clean_title(text: str) -> str:
     t_clean = re.sub(r'[\(\[].*?[\)\]]', '', text).strip()
     return ' '.join(t_clean.split()).lower()
 
+LANG_TAG_RE = re.compile(r'[\[\(]\s*(GL|EN|FR|DE|IT|PT|CA|EU|EO|RU|JA|ZH|NL|PL|SV)\s*[\]\)]', re.I)
+ROMAN_TOKEN_RE = re.compile(r'\b(i|ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii|xiii|xiv|xv)\b', re.I)
+
+
+def _extract_lang_tag(filename: str) -> str:
+    """Extrae la etiqueta de idioma explícita ([GL], [EN], etc.) o '' si no tiene."""
+    m = LANG_TAG_RE.search(filename)
+    return m.group(1).upper() if m else ""
+
+
 def _parse_version_tag(filename: str) -> Optional[Tuple[int, ...]]:
     """
-    Busca etiquetas específicas de versión o revisión (ej: (r1.0), [v2], (rev 2.1)).
+    Busca etiquetas específicas de versión o revisión (ej: (r1.0), (r1.0 EPL), [v2], (rev 2.1)).
     Retorna una tupla numérica (ej: (2, 1)) o None si no tiene versión.
     """
-    m = re.findall(r'[\[\(]\s*(?:r|rev|v|ver|vers|version)\.?\s*([0-9]+(?:\.[0-9]+)*)\s*[\]\)]', filename, re.I)
+    m = re.findall(r'[\[\(]\s*(?:r|rev|v|ver|vers|version)\.?\s*([0-9]+(?:\.[0-9]+)*)(?:\s+[a-z]{2,6})?\s*[\]\)]', filename, re.I)
     if m:
         ver_str = m[-1]
         try:
@@ -87,8 +97,8 @@ def _strip_version_tag(filename: str) -> str:
     puntuación y normaliza tildes/espacios para comparar si representan la misma obra.
     """
     name = re.sub(r'\.epub$', '', filename, flags=re.I)
-    name = re.sub(r'[\[\(]\s*(?:r|rev|v|ver|vers|version)\.?\s*[0-9]+(?:\.[0-9]+)*\s*[\]\)]', '', name, flags=re.I)
-    name = re.sub(r'[\[\(]\s*[0-9]{3,8}\s*[\]\)]', '', name)
+    name = re.sub(r'[\[\(]\s*(?:r|rev|v|ver|vers|version)\.?\s*[0-9]+(?:\.[0-9]+)*(?:\s+[a-z]{2,6})?\s*[\]\)]', '', name, flags=re.I)
+    name = re.sub(r'[\[\(]\s*[0-9]{1,8}\s*[\]\)]', '', name)
     editorial_pattern = r'[\[\(]\s*(?:trad|traducc|ilustr|ilus|ed|edic|edicion|prol|prologo|notas?|intro|introducc)\.?\b.*?[\]\)]'
     name = re.sub(editorial_pattern, '', name, flags=re.I)
     norm = unicodedata.normalize('NFKD', name).encode('ASCII', 'ignore').decode('utf-8').lower()
@@ -191,6 +201,16 @@ class DupeFinderModule:
         if len1 == 0 or len2 == 0:
             return False
 
+        # Guardia de volúmenes/tomos distintos: 'Más Allá 17' vs '18' o 'Tomo I' vs 'Tomo II'
+        nums1 = re.findall(r'\d+', t1_clean)
+        nums2 = re.findall(r'\d+', t2_clean)
+        if nums1 != nums2:
+            return False
+        rom1 = [r.lower() for r in ROMAN_TOKEN_RE.findall(t1_clean)]
+        rom2 = [r.lower() for r in ROMAN_TOKEN_RE.findall(t2_clean)]
+        if rom1 != rom2:
+            return False
+
         max_len = max(len1, len2)
         if abs(len1 - len2) / max_len > (1.0 - threshold):
             return False
@@ -223,6 +243,7 @@ class DupeFinderModule:
                 'canon_title': _canonical_key(title_display),
                 'auth_key': auth_key,
                 'sym_key': sym_key,
+                'lang_tag': _extract_lang_tag(f.name),
                 'is_inverted': is_inverted,
                 'suggested_fix': suggested_fix
             })
@@ -231,14 +252,14 @@ class DupeFinderModule:
         grouped_files: Set[Path] = set()
 
         # =========================================================
-        # FASE 1: Agrupación Simétrica O(1)
+        # FASE 1: Agrupación Simétrica O(1) (respetando idioma explícito)
         # Encuentra duplicados directos e invertidos (Autor - Título vs Título - Autor)
         # =========================================================
         sym_dict = defaultdict(list)
         for b in book_items:
             # Solo si ambas partes tienen contenido significativo
             if b['sym_key'][0] and b['sym_key'][1]:
-                sym_dict[b['sym_key']].append(b)
+                sym_dict[(b['sym_key'], b['lang_tag'])].append(b)
 
         for s_key, group in sym_dict.items():
             if len(group) > 1:
@@ -247,12 +268,12 @@ class DupeFinderModule:
                     grouped_files.add(item['file'])
 
         # =========================================================
-        # FASE 2: Búsqueda difusa dentro del mismo autor para libros no agrupados
+        # FASE 2: Búsqueda difusa dentro del mismo autor e idioma para libros no agrupados
         # =========================================================
         remaining_books = [b for b in book_items if b['file'] not in grouped_files]
         by_author = defaultdict(list)
         for b in remaining_books:
-            by_author[b['auth_key']].append(b)
+            by_author[(b['auth_key'], b['lang_tag'])].append(b)
 
         for auth_key, books in by_author.items():
             if len(books) < 2:
