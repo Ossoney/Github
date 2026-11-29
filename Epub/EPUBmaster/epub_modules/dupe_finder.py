@@ -67,13 +67,49 @@ def _normalize_clean_title(text: str) -> str:
     return ' '.join(t_clean.split()).lower()
 
 LANG_TAG_RE = re.compile(r'[\[\(]\s*(GL|EN|FR|DE|IT|PT|CA|EU|EO|RU|JA|ZH|NL|PL|SV)\s*[\]\)]', re.I)
-ROMAN_TOKEN_RE = re.compile(r'\b(i|ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii|xiii|xiv|xv)\b', re.I)
+ROMAN_TOKEN_RE = re.compile(r'\b(i|ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii|xiii|xiv|xv|xvi|xvii|xviii|xix|xx)\b', re.I)
+_ROMAN_MAP = {
+    'i': 1, 'ii': 2, 'iii': 3, 'iv': 4, 'v': 5, 'vi': 6, 'vii': 7, 'viii': 8, 'ix': 9, 'x': 10,
+    'xi': 11, 'xii': 12, 'xiii': 13, 'xiv': 14, 'xv': 15, 'xvi': 16, 'xvii': 17, 'xviii': 18, 'xix': 19, 'xx': 20,
+}
+_VOL_PAREN_RE = re.compile(
+    r'[\[\(]\s*(?:'
+    r'(?:parte|tomo|vol\.?|volumen|libro|single|entrega|cap[ií]tulo|libro|n[úu]m\.?|nº|episodio|cuaderno|fasc[ií]culo)\s*'
+    r'(\d{1,3}[ºª]?|x{0,2}(?:ix|iv|v?i{0,3}))'
+    r'|(\d{1,2}[ºª]?\s*(?:parte|tomo|vol\.?|entrega|libro))'
+    r'|(x{0,2}(?:ix|iv|v?i{1,3})|x{1,2})'
+    r'|(\d{1,2}[ºª]?)'
+    r')\s*[\]\)]',
+    re.I,
+)
 
 
 def _extract_lang_tag(filename: str) -> str:
     """Extrae la etiqueta de idioma explícita ([GL], [EN], etc.) o '' si no tiene."""
     m = LANG_TAG_RE.search(filename)
     return m.group(1).upper() if m else ""
+
+
+def _extract_volume_tag(filename: str) -> str:
+    """
+    Extrae un identificador de tomo/parte/volumen dentro de paréntesis o corchetes:
+      (I) -> '1', (II) -> '2', (Parte IV) -> '4', (Single 2º) -> '2', (01) -> '1'.
+    Ignora revisiones (r1.0) e IDs largos de ePubLibre [12345].
+    """
+    stem = re.sub(r'\.epub$', '', filename, flags=re.I)
+    # Quitar primero etiquetas de revisión para no confundirlas con volúmenes
+    stem = re.sub(r'[\[\(]\s*(?:r|rev|v|ver|vers|version)\.?\s*[0-9]+(?:\.[0-9]+)*(?:\s+[a-z]{2,6})?\s*[\]\)]', '', stem, flags=re.I)
+    vols = []
+    for m in _VOL_PAREN_RE.finditer(stem):
+        raw = next((g for g in m.groups() if g), "").strip().lower()
+        if not raw:
+            continue
+        num_m = re.search(r'\d+', raw)
+        if num_m:
+            vols.append(str(int(num_m.group(0))))
+        elif raw in _ROMAN_MAP:
+            vols.append(str(_ROMAN_MAP[raw]))
+    return "-".join(vols)
 
 
 def _parse_version_tag(filename: str) -> Optional[Tuple[int, ...]]:
@@ -245,6 +281,7 @@ class DupeFinderModule:
                 'auth_key': auth_key,
                 'sym_key': sym_key,
                 'lang_tag': _extract_lang_tag(f.name),
+                'vol_tag': _extract_volume_tag(f.name),
                 'is_inverted': is_inverted,
                 'suggested_fix': suggested_fix
             })
@@ -253,14 +290,14 @@ class DupeFinderModule:
         grouped_files: Set[Path] = set()
 
         # =========================================================
-        # FASE 1: Agrupación Simétrica O(1) (respetando idioma explícito)
+        # FASE 1: Agrupación Simétrica O(1) (respetando idioma y tomo/parte explícitos)
         # Encuentra duplicados directos e invertidos (Autor - Título vs Título - Autor)
         # =========================================================
         sym_dict = defaultdict(list)
         for b in book_items:
             # Solo si ambas partes tienen contenido significativo
             if b['sym_key'][0] and b['sym_key'][1]:
-                sym_dict[(b['sym_key'], b['lang_tag'])].append(b)
+                sym_dict[(b['sym_key'], b['lang_tag'], b['vol_tag'])].append(b)
 
         for s_key, group in sym_dict.items():
             if len(group) > 1:
@@ -269,12 +306,12 @@ class DupeFinderModule:
                     grouped_files.add(item['file'])
 
         # =========================================================
-        # FASE 2: Búsqueda difusa dentro del mismo autor e idioma para libros no agrupados
+        # FASE 2: Búsqueda difusa dentro del mismo autor, idioma y tomo para libros no agrupados
         # =========================================================
         remaining_books = [b for b in book_items if b['file'] not in grouped_files]
         by_author = defaultdict(list)
         for b in remaining_books:
-            by_author[(b['auth_key'], b['lang_tag'])].append(b)
+            by_author[(b['auth_key'], b['lang_tag'], b['vol_tag'])].append(b)
 
         for auth_key, books in by_author.items():
             if len(books) < 2:
