@@ -52,7 +52,15 @@ from .renamer import RenamerModule
 from .utils import EXCLUDED_DIRS, find_epub_files, load_config, logger
 
 FOREIGN_TAG_RE = re.compile(r"[\[\(]\s*(EN|FR|DE|IT|PT|CA|GL|EU|RU|JA|ZH|NL|PL|SV)\s*[\]\)]", re.IGNORECASE)
-STAGING_SKIP_DIRS = EXCLUDED_DIRS | {"YA_EXISTENTES", "CONFLICTOS_NOMBRE"}
+DIR_YA_EXISTENTES = "1_YA_EXISTENTES"
+DIR_REVISIONES_ANT = "2_REVISIONES_ANTERIORES"
+DIR_CONFLICTOS = "3_CONFLICTOS_REVISAR"
+DIR_OTRO_IDIOMA = "4_OTRO_IDIOMA"
+DIR_SIN_METADATOS = "5_SIN_METADATOS"
+STAGING_SKIP_DIRS = EXCLUDED_DIRS | {
+    DIR_YA_EXISTENTES, DIR_REVISIONES_ANT, DIR_CONFLICTOS, DIR_OTRO_IDIOMA, DIR_SIN_METADATOS,
+    "YA_EXISTENTES", "CONFLICTOS_NOMBRE",
+}
 
 
 def _sha256_file(path: Path) -> str:
@@ -189,9 +197,9 @@ class BatchImporterModule:
                         exact_dupes += 1
                         initial_epubs.remove(ep)
                         if dry_run:
-                            print(f"  [SIMULACIÓN] Ya existente idéntico -> YA_EXISTENTES/: {ep.name}")
+                            print(f"  [SIMULACIÓN] Ya existente idéntico -> {DIR_YA_EXISTENTES}/: {ep.name}")
                         else:
-                            dup_dest = source / "YA_EXISTENTES" / ep.name
+                            dup_dest = source / DIR_YA_EXISTENTES / ep.name
                             dup_dest.parent.mkdir(parents=True, exist_ok=True)
                             if dup_dest.exists():
                                 dup_dest = dup_dest.with_name(f"{dup_dest.stem}_dup{dup_dest.suffix}")
@@ -210,16 +218,16 @@ class BatchImporterModule:
                     if real_lang and not real_lang.lower().startswith("es"):
                         isolated_foreign += 1
                         if dry_run:
-                            print(f"  [SIMULACIÓN] Idioma extranjero ({real_lang}): se apartaría '{ep.name}' a _BORRADOS_IDIOMA/")
+                            print(f"  [SIMULACIÓN] Idioma extranjero ({real_lang}): se apartaría '{ep.name}' a {DIR_OTRO_IDIOMA}/")
                         else:
-                            f_dest = source / "_BORRADOS_IDIOMA" / ep.name
+                            f_dest = source / DIR_OTRO_IDIOMA / ep.name
                             f_dest.parent.mkdir(parents=True, exist_ok=True)
                             if f_dest.exists():
                                 f_dest = f_dest.with_name(f"{f_dest.stem}_dup{f_dest.suffix}")
                             shutil.move(str(ep), str(f_dest))
                             logger.log(f"[Import] Foreign book isolated ({real_lang}): {ep.name}")
             if isolated_foreign:
-                print(f"  · Idiomas extranjeros apartados a _BORRADOS_IDIOMA/: {isolated_foreign}")
+                print(f"  · Idiomas extranjeros apartados a {DIR_OTRO_IDIOMA}/: {isolated_foreign}")
 
         # 1.2 Normalización estructural + metadatos + contenido (L1, L2, L3) vía EPUBaudit
         if AUDIT_AVAILABLE:
@@ -264,14 +272,23 @@ class BatchImporterModule:
         # 1.3 Renombrado estándar + unificación de autores + [Serie] tras autor (en source)
         print("\n  → [2/3] Renombrando al estándar ePubLibre y ordenando autores/[Serie]...")
         RenamerModule().run(source, dry_run=dry_run, recursive=recursive_source)
-        # Si no_backup=True, limpiar ORIGINAL/ que RenamerModule haya creado en staging
-        if no_backup and not dry_run:
-            staging_orig = source / "ORIGINAL"
-            if staging_orig.is_dir():
-                try:
-                    shutil.rmtree(staging_orig)
-                except Exception:
-                    pass
+        # Renombrar DOUBT/ -> 5_SIN_METADATOS/ y limpiar ORIGINAL/ si no_backup=True
+        if not dry_run:
+            doubt_dir = source / "DOUBT"
+            if doubt_dir.is_dir():
+                for df in list(doubt_dir.rglob("*.epub")):
+                    d_dest = source / DIR_SIN_METADATOS / df.name
+                    d_dest.parent.mkdir(parents=True, exist_ok=True)
+                    if d_dest.exists():
+                        d_dest = d_dest.with_name(f"{d_dest.stem}_dup{d_dest.suffix}")
+                    shutil.move(str(df), str(d_dest))
+            if no_backup:
+                staging_orig = source / "ORIGINAL"
+                if staging_orig.is_dir():
+                    try:
+                        shutil.rmtree(staging_orig)
+                    except Exception:
+                        pass
 
         # 1.4 Optimización inteligente (PNG-8, .epub anidados, fontTools, umbral >=5% + verifier)
         print("\n  → [3/3] Optimizando imágenes PNG-8 y fuentes embebidas (sin pérdida visual)...")
@@ -301,9 +318,9 @@ class BatchImporterModule:
                     if same_bin:
                         exact_dupes += 1
                         if dry_run:
-                            print(f"  [SIMULACIÓN] Ya existente idéntico -> YA_EXISTENTES/: {ep.name}")
+                            print(f"  [SIMULACIÓN] Ya existente idéntico -> {DIR_YA_EXISTENTES}/: {ep.name}")
                         else:
-                            dup_dest = source / "YA_EXISTENTES" / ep.name
+                            dup_dest = source / DIR_YA_EXISTENTES / ep.name
                             dup_dest.parent.mkdir(parents=True, exist_ok=True)
                             if dup_dest.exists():
                                 dup_dest = dup_dest.with_name(f"{dup_dest.stem}_dup{dup_dest.suffix}")
@@ -311,9 +328,9 @@ class BatchImporterModule:
                     else:
                         name_conflicts += 1
                         if dry_run:
-                            print(f"  [SIMULACIÓN] Conflicto de nombre (contenido distinto) -> CONFLICTOS_NOMBRE/: {ep.name}")
+                            print(f"  [SIMULACIÓN] Conflicto de nombre (contenido distinto) -> {DIR_CONFLICTOS}/: {ep.name}")
                         else:
-                            conf_dest = source / "CONFLICTOS_NOMBRE" / ep.name
+                            conf_dest = source / DIR_CONFLICTOS / ep.name
                             conf_dest.parent.mkdir(parents=True, exist_ok=True)
                             if conf_dest.exists():
                                 conf_dest = conf_dest.with_name(f"{conf_dest.stem}_conf{conf_dest.suffix}")
@@ -397,7 +414,8 @@ class BatchImporterModule:
             ]
 
             manual_groups = []
-            dupes_dir = target / CARPETA_DUPLICADOS
+            # Guardar revisiones antiguas en source/2_REVISIONES_ANTERIORES/ para mantener target sin subcarpetas
+            dupes_dir = source / DIR_REVISIONES_ANT
             for grp in relevant_groups:
                 winner, losers = _check_version_only_difference(grp)
                 if winner and losers:
@@ -410,7 +428,7 @@ class BatchImporterModule:
                                 dest_d = dest_d.with_name(f"{dest_d.stem}_dup{dest_d.suffix}")
                             shutil.move(str(src_f), str(dest_d))
                             auto_resolved_dupes += 1
-                            logger.log(f"[Import] Auto-resolved old revision: {src_f.name} -> {CARPETA_DUPLICADOS}/")
+                            logger.log(f"[Import] Auto-resolved old revision: {src_f.name} -> {DIR_REVISIONES_ANT}/")
                         except Exception as e:
                             logger.log(f"[Import] Error moving dupe {loser['file'].name}: {e}")
                 else:
@@ -418,7 +436,7 @@ class BatchImporterModule:
 
             manual_dupe_groups_cnt = len(manual_groups)
             if auto_resolved_dupes:
-                print(f"  · Revisiones antiguas auto-resueltas -> '{CARPETA_DUPLICADOS}/': {auto_resolved_dupes}")
+                print(f"  · Revisiones antiguas auto-resueltas -> '{source.name}/{DIR_REVISIONES_ANT}/': {auto_resolved_dupes}")
             if manual_groups:
                 reviewer_html_path = export_dupes_html_reviewer(manual_groups, target)
                 print(f"  · {manual_dupe_groups_cnt} grupo(s) ambiguo(s) nuevo(s) -> Revisor HTML: {reviewer_html_path}")

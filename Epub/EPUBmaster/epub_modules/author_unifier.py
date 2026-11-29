@@ -39,10 +39,19 @@ DIRTY_FILENAME_TAG_RE = re.compile(
 )
 
 
+COLLECTIVE_AUTHOR_RE = re.compile(
+    r"^(?:aa\.?\s*vv\.?|vv\.?\s*aa\.?|vv\.,?\s*aa\.?|aa\.,?\s*vv\.?|"
+    r"varios(?:\s+autores)?|autores\s+varios|various(?:\s+authors)?|colectivo)$",
+    re.IGNORECASE,
+)
+
+
 def author_canonical_key(author_str: str) -> str:
     """Clave normalizada sin tildes, puntuación ni espacios para agrupar variantes del mismo autor."""
     if not author_str:
         return ""
+    if COLLECTIVE_AUTHOR_RE.match(author_str.strip()):
+        return "vvaa"
     norm = unicodedata.normalize("NFKD", author_str).encode("ascii", "ignore").decode("ascii").lower()
     return re.sub(r"[^a-z]", "", norm)
 

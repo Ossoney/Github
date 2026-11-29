@@ -125,8 +125,9 @@ class TestBatchImporter(unittest.TestCase):
             self.assertEqual(res["auto_resolved_dupes"], 1)
             self.assertTrue((target / "Cortázar, Julio - Bestiario.epub").is_file())
             self.assertTrue((target / "Asimov, Isaac - Fundación (r1.2).epub").is_file())
-            self.assertTrue((target / "POSIBLES_DUPLICADOS" / "Asimov, Isaac - Fundación (r1.0).epub").is_file())
-            self.assertTrue((source / "YA_EXISTENTES" / "Asimov, Isaac - Yo, robot.epub").is_file())
+            self.assertTrue((source / "2_REVISIONES_ANTERIORES" / "Asimov, Isaac - Fundación (r1.0).epub").is_file())
+            self.assertTrue((source / "1_YA_EXISTENTES" / "Asimov, Isaac - Yo, robot.epub").is_file())
+            self.assertFalse((target / "POSIBLES_DUPLICADOS").exists())
 
             # Verificar que el catálogo SQLite se actualizó incrementalmente
             hits, _ = CatalogModule().search(target, "cortazar bestiario")

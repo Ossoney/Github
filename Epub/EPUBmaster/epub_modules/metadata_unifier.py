@@ -96,6 +96,11 @@ JUNK_SUBJECT_KEYS: Set[str] = {
 }
 
 BAD_DATE_RE = re.compile(r"^(?:0000|0101|9999|101)-")
+COLLECTIVE_META_RE = re.compile(
+    r"^(?:aa\.?\s*vv\.?|vv\.?\s*aa\.?|vv\.,?\s*aa\.?|aa\.,?\s*vv\.?|"
+    r"varios(?:\s+autores)?|autores\s+varios|various(?:\s+authors)?|colectivo)$",
+    re.IGNORECASE,
+)
 
 
 def _norm_key(text: str) -> str:
@@ -283,6 +288,41 @@ def _patch_opf_bytes(
         if file_as_added:
             changes.append("opf:file-as añadido")
 
+    # 3b. Unificar cualquier variante colectiva ('AA. VV.', 'Varios autores', etc.) a 'VV.AA.' en creator y file-as
+    vvaa_fixed = False
+
+    def _fix_vvaa_file_as(m: re.Match) -> str:
+        nonlocal vvaa_fixed
+        val = m.group(2).strip()
+        if val != "VV.AA." and COLLECTIVE_META_RE.match(val):
+            vvaa_fixed = True
+            return f"{m.group(1)}VV.AA.{m.group(3)}"
+        return m.group(0)
+
+    opf_text = re.sub(
+        r'(\b(?:opf:)?file-as\s*=\s*["\'])([^"\']*)(["\'])',
+        _fix_vvaa_file_as,
+        opf_text,
+        flags=re.IGNORECASE,
+    )
+
+    def _fix_vvaa_creator(m: re.Match) -> str:
+        nonlocal vvaa_fixed
+        val = m.group(2).strip()
+        if val != "VV.AA." and COLLECTIVE_META_RE.match(val):
+            vvaa_fixed = True
+            return f"{m.group(1)}VV.AA.{m.group(3)}"
+        return m.group(0)
+
+    opf_text = re.sub(
+        r"(<(?:[a-zA-Z0-9_-]+:)?creator\b[^>]*>)(.*?)(</(?:[a-zA-Z0-9_-]+:)?creator>)",
+        _fix_vvaa_creator,
+        opf_text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if vvaa_fixed:
+        changes.append("autor colectivo -> VV.AA.")
+
     # 4. Limpiar fechas basura (0101-*, 0000-*, 9999-*, 101-*)
     if fix_bad_dates:
         date_removed = False
@@ -442,7 +482,7 @@ class MetadataUnifierModule:
         conn = sqlite3.connect(str(db_file))
         try:
             rows = conn.execute(
-                "SELECT rel_path, subjects, series, sort_author, pub_date, language FROM books"
+                "SELECT rel_path, subjects, series, author, sort_author, pub_date, language FROM books"
             ).fetchall()
         except Exception:
             conn.close()
@@ -451,7 +491,7 @@ class MetadataUnifierModule:
 
         subj_groups: Dict[str, Counter] = defaultdict(Counter)
         ser_groups: Dict[str, Counter] = defaultdict(Counter)
-        for _, subjs, ser, _, _, _ in rows:
+        for _, subjs, ser, _, _, _, _ in rows:
             if subjs:
                 for t in [x.strip() for x in subjs.split(",") if x.strip()]:
                     k = _norm_key(_clean_tag_edges(t))
@@ -475,9 +515,13 @@ class MetadataUnifierModule:
                 series_map[k] = _pick_best_variant(cnts, prefer_hyphen=True)
 
         candidates: List[Tuple[Path, bool]] = []
-        for rel_path, subjs, ser, sort_auth, pub_date, lang in rows:
+        for rel_path, subjs, ser, auth, sort_auth, pub_date, lang in rows:
             needs = False
             check_lang = False
+            if (auth and auth.strip() != "VV.AA." and COLLECTIVE_META_RE.match(auth.strip())) or (
+                sort_auth and sort_auth.strip() != "VV.AA." and COLLECTIVE_META_RE.match(sort_auth.strip())
+            ):
+                needs = True
             if subjs:
                 seen_k: Set[str] = set()
                 for t in [x.strip() for x in subjs.split(",") if x.strip()]:
