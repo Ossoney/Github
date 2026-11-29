@@ -396,6 +396,15 @@ class DupeFinderModule:
         if ask_yes_no("¿Generar Revisor HTML interactivo (revisor_duplicados.html) para revisarlos cómodamente en el navegador?"):
             html_out = export_dupes_html_reviewer(manual_groups, folder_path)
             print(f"✓ Revisor interactivo generado en: {html_out}")
+            try:
+                if hasattr(os, "startfile"):
+                    os.startfile(str(html_out))
+                else:
+                    import webbrowser
+                    webbrowser.open(html_out.resolve().as_uri())
+                print("✓ Abierto automáticamente en tu navegador predeterminado.")
+            except Exception as e:
+                print(f"[Aviso] No se pudo abrir automáticamente ({e}). Ábrelo manualmente desde la ruta anterior.")
             if ask_yes_no("¿Salir al menú para revisarlo en el navegador (Sí) o continuar también por consola (No)?"):
                 return
         print("="*60)
