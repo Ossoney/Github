@@ -101,6 +101,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "undo_lbl": "Deshacer",
         "rec_lbl": "Recursivo",
         "folder_lbl": "Carpeta trabajo",
+        "help_lbl": "Ayuda",
         "exit_lbl": "Salir",
         "prompt": "Selecciona una opción ❯ ",
         "press_enter": "\nPresiona ENTER para volver al menú...",
@@ -158,6 +159,7 @@ UI_TEXTS: Dict[str, Dict[str, str]] = {
         "undo_lbl": "Undo",
         "rec_lbl": "Recursive",
         "folder_lbl": "Work folder",
+        "help_lbl": "Help",
         "exit_lbl": "Exit",
         "prompt": "Select an option ❯ ",
         "press_enter": "\nPress ENTER to return to menu...",
@@ -293,6 +295,118 @@ class EPUBMasterApp:
     def _show_dry_run_status(self) -> str:
         return f" [{self._t('sim_on')}]" if self.dry_run else ""
 
+    def show_help(self) -> None:
+        """Muestra la guía completa de ayuda en español o inglés según el idioma del sistema."""
+        clear_screen()
+        is_es = str(self.lang).lower().startswith("es")
+        w = 78
+
+        if is_es:
+            print(f"{_UI.CYAN}╔{'═' * w}╗{_UI.RESET}")
+            print(f"{_UI.CYAN}║{_UI.RESET}{_UI.BOLD}{_UI.WHITE}{'AYUDA · EPUB MASTER SUITE'.center(w)}{_UI.RESET}{_UI.CYAN}║{_UI.RESET}")
+            print(f"{_UI.CYAN}╚{'═' * w}╝{_UI.RESET}")
+
+            print(f"\n  {_UI.BOLD}{_UI.WHITE}¿PARA QUÉ SIRVE ESTE PROGRAMA?{_UI.RESET}")
+            print(
+                f"  {_UI.DIM}EPUB Master Suite es una herramienta todo-en-uno para organizar, auditar,\n"
+                f"  normalizar, optimizar y buscar en bibliotecas EPUB (desde decenas hasta\n"
+                f"  más de 75.000 libros) de forma rápida, segura y reversible, manteniendo\n"
+                f"  compatibilidad total con lectores E-Ink, Calibre y servidores OPDS.{_UI.RESET}"
+            )
+
+            print(f"\n  {_UI.BOLD}{_UI.GREEN}▸ FLUJO PRINCIPAL (uso habitual){_UI.RESET}")
+            print(f"    {_UI.BOLD}{_UI.GREEN}[I]{_UI.RESET} {_UI.WHITE}Incorporar lote nuevo:{_UI.RESET} automatiza la entrada de libros nuevos desde una")
+            print(f"        carpeta temporal hacia tu biblioteca principal en 3 fases: (1) descarta")
+            print(f"        repetidos exactos y extranjeros, normaliza L1–L3, renombra y optimiza;")
+            print(f"        (2) mueve sin sobrescribir; (3) unifica autores/géneros/series, resuelve")
+            print(f"        revisiones viejas y actualiza el catálogo SQLite. Los apartados quedan")
+            print(f"        en 5 subcarpetas numeradas dentro de la carpeta de origen.")
+            print(f"    {_UI.BOLD}{_UI.CYAN}[C]{_UI.RESET} {_UI.WHITE}Buscar en catálogo:{_UI.RESET} crea/actualiza incrementalmente catalogo_biblioteca.sqlite")
+            print(f"        (FTS5) y busca en <10 ms por título, autor, serie, género o sinopsis,")
+            print(f"        sin distinguir tildes ni mayúsculas.")
+            print(f"    {_UI.BOLD}{_UI.BLUE}[A]{_UI.RESET} {_UI.WHITE}Auditar biblioteca:{_UI.RESET} escaneo 100% solo lectura con 82 reglas (EPUBaudit).")
+            print(f"        Genera un panel HTML interactivo, CSVs para Excel y JSON de diagnóstico.")
+            print(f"    {_UI.BOLD}{_UI.MAGENTA}[N]{_UI.RESET} {_UI.WHITE}Normalizar a fondo:{_UI.RESET} asistente por niveles (explica cada nivel antes):")
+            print(f"        L1 Estructura ZIP/OPF/TOC · L2 Metadatos, géneros, series y sinopsis ·")
+            print(f"        L3 Mojibake, portadas, CMYK y CSS · L4 Nombres y duplicados · L5 Tamaño.")
+
+            print(f"\n  {_UI.BOLD}{_UI.CYAN}▸ HERRAMIENTAS INDIVIDUALES (acciones sueltas){_UI.RESET}")
+            print(f"    {_UI.CYAN}[1]{_UI.RESET} {_UI.WHITE}Renombrar y unificar:{_UI.RESET} aplica formato 'Apellido, Nombre - Título' / 'VV.AA.',")
+            print(f"        unifica variantes de autor (tildes/puntos/AA.VV.), mueve [Serie] tras")
+            print(f"        el autor y limpia etiquetas editoriales basura.")
+            print(f"    {_UI.CYAN}[2]{_UI.RESET} {_UI.WHITE}Gestionar duplicados:{_UI.RESET} conserva automáticamente la revisión más reciente")
+            print(f"        (r1.0 → r1.2), evita falsos positivos entre tomos (I)/(II)/(01)/(02) o")
+            print(f"        idiomas [GL]/[EN], y abre un Revisor HTML interactivo para los dudosos.")
+            print(f"    {_UI.CYAN}[3]{_UI.RESET} {_UI.WHITE}Limpiar idiomas:{_UI.RESET} detecta etiquetas extranjeras y verifica el texto real")
+            print(f"        interior antes de apartar libros a _BORRADOS_IDIOMA/ (nunca borra).")
+            print(f"    {_UI.CYAN}[4]{_UI.RESET} {_UI.WHITE}Optimizar tamaño:{_UI.RESET} cuantiza PNG-8, limpia .epub anidados y recorta fuentes")
+            print(f"        gigantes sin pérdida (fontTools). Solo reescribe si ahorra ≥5% y ≥50 KB,")
+            print(f"        protege DRM/maquetación fija y valida con puerta anti-regresión.")
+            print(f"    {_UI.CYAN}[5]{_UI.RESET} {_UI.WHITE}Estadísticas:{_UI.RESET} resumen de recuentos, pesos, autores únicos y formatos.")
+
+            print(f"\n  {_UI.BOLD}{_UI.YELLOW}▸ CONTROL Y AJUSTES{_UI.RESET}")
+            print(f"    {_UI.YELLOW}[6]{_UI.RESET} {_UI.WHITE}Simulación:{_UI.RESET} modo prueba (muestra cambios sin modificar ningún archivo).")
+            print(f"    {_UI.YELLOW}[7]{_UI.RESET} {_UI.WHITE}Deshacer:{_UI.RESET} restaura los originales guardados en ORIGINAL/.")
+            print(f"    {_UI.YELLOW}[8]{_UI.RESET} {_UI.WHITE}Recursivo:{_UI.RESET} alterna entre escanear solo la raíz o incluir subcarpetas.")
+            print(f"    {_UI.YELLOW}[9]{_UI.RESET} {_UI.WHITE}Carpeta trabajo:{_UI.RESET} cambia la carpeta de biblioteca activa.")
+            print(f"    {_UI.CYAN}[H]{_UI.RESET} {_UI.WHITE}Ayuda:{_UI.RESET} muestra esta pantalla (también accesible pulsando '?').")
+            print(f"    {_UI.RED}[0]{_UI.RESET} {_UI.WHITE}Salir:{_UI.RESET} guarda caché y logs y cierra el programa.")
+
+            print(f"\n  {_UI.DIM}Consejo: puedes automatizar desde consola (python EPUBMaster.py --help)")
+            print(f"  o usar Incorporar_Lote_Mensual.bat para importar lotes nuevos en 1 clic.{_UI.RESET}")
+        else:
+            print(f"{_UI.CYAN}╔{'═' * w}╗{_UI.RESET}")
+            print(f"{_UI.CYAN}║{_UI.RESET}{_UI.BOLD}{_UI.WHITE}{'HELP · EPUB MASTER SUITE'.center(w)}{_UI.RESET}{_UI.CYAN}║{_UI.RESET}")
+            print(f"{_UI.CYAN}╚{'═' * w}╝{_UI.RESET}")
+
+            print(f"\n  {_UI.BOLD}{_UI.WHITE}WHAT IS THIS PROGRAM FOR?{_UI.RESET}")
+            print(
+                f"  {_UI.DIM}EPUB Master Suite is an all-in-one toolkit to organize, audit, normalize,\n"
+                f"  optimize, and search EPUB libraries (from dozens to 75,000+ books) safely\n"
+                f"  and reversibly, keeping full compatibility with E-Ink readers, Calibre,\n"
+                f"  and OPDS servers.{_UI.RESET}"
+            )
+
+            print(f"\n  {_UI.BOLD}{_UI.GREEN}▸ MAIN WORKFLOW (everyday use){_UI.RESET}")
+            print(f"    {_UI.BOLD}{_UI.GREEN}[I]{_UI.RESET} {_UI.WHITE}Import new batch:{_UI.RESET} automates adding new books from a staging folder into")
+            print(f"        your main library in 3 phases: (1) filters exact dupes & foreign books,")
+            print(f"        normalizes L1–L3, renames & optimizes; (2) merges safely without")
+            print(f"        overwriting; (3) unifies authors/genres/series, resolves old revisions,")
+            print(f"        and updates the SQLite catalog. Rejections stay inside the source folder.")
+            print(f"    {_UI.BOLD}{_UI.CYAN}[C]{_UI.RESET} {_UI.WHITE}Search catalog:{_UI.RESET} incrementally builds catalogo_biblioteca.sqlite (FTS5)")
+            print(f"        for <10 ms accent-insensitive search across title, author, series,")
+            print(f"        genres, and synopsis.")
+            print(f"    {_UI.BOLD}{_UI.BLUE}[A]{_UI.RESET} {_UI.WHITE}Audit library:{_UI.RESET} 100% read-only 82-rule check (EPUBaudit) exporting an")
+            print(f"        interactive HTML dashboard, Excel-ready CSVs, and JSON.")
+            print(f"    {_UI.BOLD}{_UI.MAGENTA}[N]{_UI.RESET} {_UI.WHITE}Deep normalize:{_UI.RESET} leveled assistant (explains each level before running):")
+            print(f"        L1 ZIP/OPF/TOC · L2 Metadata, genres, series & synopses ·")
+            print(f"        L3 Mojibake, covers, CMYK & CSS · L4 Filenames & dupes · L5 Size.")
+
+            print(f"\n  {_UI.BOLD}{_UI.CYAN}▸ INDIVIDUAL TOOLS (standalone actions){_UI.RESET}")
+            print(f"    {_UI.CYAN}[1]{_UI.RESET} {_UI.WHITE}Rename & unify:{_UI.RESET} enforces 'Last, First - Title' / 'VV.AA.', unifies author")
+            print(f"        variants (accents/dots/AA.VV.), moves [Series] after author, and strips")
+            print(f"        junk edition tags.")
+            print(f"    {_UI.CYAN}[2]{_UI.RESET} {_UI.WHITE}Manage duplicates:{_UI.RESET} auto-keeps newest revision (r1.0 → r1.2), protects")
+            print(f"        distinct volumes (I)/(II)/(01)/(02) and language tags [GL]/[EN], and")
+            print(f"        opens an interactive HTML Reviewer for ambiguous groups.")
+            print(f"    {_UI.CYAN}[3]{_UI.RESET} {_UI.WHITE}Clean languages:{_UI.RESET} checks real interior text before moving foreign books")
+            print(f"        to _BORRADOS_IDIOMA/ (never deletes).")
+            print(f"    {_UI.CYAN}[4]{_UI.RESET} {_UI.WHITE}Optimize size:{_UI.RESET} PNG-8 quantization, nested .epub cleanup, and lossless")
+            print(f"        font subsetting (fontTools). Only rewrites if savings >=5% & >=50 KB,")
+            print(f"        with DRM/fixed-layout guards and anti-regression verification.")
+            print(f"    {_UI.CYAN}[5]{_UI.RESET} {_UI.WHITE}Statistics:{_UI.RESET} overview of counts, sizes, unique authors, and formats.")
+
+            print(f"\n  {_UI.BOLD}{_UI.YELLOW}▸ CONTROL & SETTINGS{_UI.RESET}")
+            print(f"    {_UI.YELLOW}[6]{_UI.RESET} {_UI.WHITE}Simulation:{_UI.RESET} dry-run mode (previews actions without touching files).")
+            print(f"    {_UI.YELLOW}[7]{_UI.RESET} {_UI.WHITE}Undo:{_UI.RESET} restores backed-up originals from ORIGINAL/.")
+            print(f"    {_UI.YELLOW}[8]{_UI.RESET} {_UI.WHITE}Recursive:{_UI.RESET} toggles between root-only and subfolder scanning.")
+            print(f"    {_UI.YELLOW}[9]{_UI.RESET} {_UI.WHITE}Work folder:{_UI.RESET} switches the active library folder.")
+            print(f"    {_UI.CYAN}[H]{_UI.RESET} {_UI.WHITE}Help:{_UI.RESET} shows this screen (also accessible via '?').")
+            print(f"    {_UI.RED}[0]{_UI.RESET} {_UI.WHITE}Exit:{_UI.RESET} saves cache & logs and closes the app.")
+
+            print(f"\n  {_UI.DIM}Tip: use CLI mode (python EPUBMaster.py --help) or the 1-click")
+            print(f"  Incorporar_Lote_Mensual.bat launcher for monthly batch imports.{_UI.RESET}")
+
     def show_menu(self) -> None:
         while True:
             self.run_diagnostics()
@@ -317,6 +431,7 @@ class EPUBMasterApp:
                 f"{_UI.YELLOW}[7]{_UI.RESET} {self._t('undo_lbl')}   "
                 f"{_UI.YELLOW}[8]{_UI.RESET} {self._t('rec_lbl')}   "
                 f"{_UI.YELLOW}[9]{_UI.RESET} {self._t('folder_lbl')}   "
+                f"{_UI.CYAN}[H]{_UI.RESET} {self._t('help_lbl')}   "
                 f"{_UI.RED}[0]{_UI.RESET} {self._t('exit_lbl')}"
             )
 
@@ -427,6 +542,8 @@ class EPUBMasterApp:
                     self._invalidate_cache()
                 elif choice == '9':
                     self.select_folder()
+                elif choice in ('H', '?'):
+                    self.show_help()
                 elif choice == '0':
                     print(self._t("bye"))
                     metadata_cache.save()
@@ -439,7 +556,7 @@ class EPUBMasterApp:
                 logger.log(f"Error inesperado en la opción {choice}: {e}")
                 print(f"\n[Error] {e}")
 
-            if choice in ['1', '2', '3', '4', '5', '6', '7', '8', 'A', 'N', 'C', 'I']:
+            if choice in ['1', '2', '3', '4', '5', '6', '7', '8', 'A', 'N', 'C', 'I', 'H', '?']:
                 input(self._t("press_enter"))
 
     def run_cli_action(
