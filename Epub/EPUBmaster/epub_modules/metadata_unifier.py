@@ -18,6 +18,7 @@ Unifica en content.opf sin modificar el texto del libro:
      - Corrige <dc:language> cuando no es 'es' pero el texto real verificado es español.
 """
 
+import html
 import os
 import re
 import shutil
@@ -96,6 +97,8 @@ JUNK_SUBJECT_KEYS: Set[str] = {
 }
 
 BAD_DATE_RE = re.compile(r"^(?:0000|0101|9999|101)-")
+DOUBLE_ENTITY_RE = re.compile(r"&(?:amp|quot|apos|lt|gt|nbsp|#\d+|#x[0-9a-fA-F]+);")
+HTML_TAG_STRIP_RE = re.compile(r"<[^>]+>")
 COLLECTIVE_META_RE = re.compile(
     r"^(?:aa\.?\s*vv\.?|vv\.?\s*aa\.?|vv\.,?\s*aa\.?|aa\.,?\s*vv\.?|"
     r"varios(?:\s+autores)?|autores\s+varios|various(?:\s+authors)?|colectivo)$",
@@ -323,6 +326,37 @@ def _patch_opf_bytes(
     if vvaa_fixed:
         changes.append("autor colectivo -> VV.AA.")
 
+    # 3c. Decodificar entidades HTML doblemente escapadas en <dc:description> (&quot;, &amp;amp;, &#243;, etc.)
+    desc_cleaned = False
+
+    def _clean_description(m: re.Match) -> str:
+        nonlocal desc_cleaned
+        open_t, raw_inner, close_t = m.group(1), m.group(2), m.group(3)
+        if not DOUBLE_ENTITY_RE.search(raw_inner):
+            return m.group(0)
+        # Decodificar hasta 2 niveles (ej. &amp;quot; -> &quot; -> ")
+        un1 = html.unescape(raw_inner)
+        un2 = html.unescape(un1)
+        plain = HTML_TAG_STRIP_RE.sub(" ", un2)
+        plain = re.sub(r"\s+", " ", plain).strip()
+        if not plain:
+            return m.group(0)
+        re_esc = html.escape(plain, quote=False)
+        if re_esc != raw_inner.strip():
+            desc_cleaned = True
+            return f"{open_t}{re_esc}{close_t}"
+        return m.group(0)
+
+    opf_text = re.sub(
+        r"(<(?:[a-zA-Z0-9_-]+:)?description\b[^>]*>)(.*?)(</(?:[a-zA-Z0-9_-]+:)?description>)",
+        _clean_description,
+        opf_text,
+        count=1,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if desc_cleaned:
+        changes.append("sinopsis limpia (entidades HTML)")
+
     # 4. Limpiar fechas basura (0101-*, 0000-*, 9999-*, 101-*)
     if fix_bad_dates:
         date_removed = False
@@ -482,7 +516,7 @@ class MetadataUnifierModule:
         conn = sqlite3.connect(str(db_file))
         try:
             rows = conn.execute(
-                "SELECT rel_path, subjects, series, author, sort_author, pub_date, language FROM books"
+                "SELECT rel_path, subjects, series, author, sort_author, pub_date, language, description FROM books"
             ).fetchall()
         except Exception:
             conn.close()
@@ -491,7 +525,7 @@ class MetadataUnifierModule:
 
         subj_groups: Dict[str, Counter] = defaultdict(Counter)
         ser_groups: Dict[str, Counter] = defaultdict(Counter)
-        for _, subjs, ser, _, _, _, _ in rows:
+        for _, subjs, ser, _, _, _, _, _ in rows:
             if subjs:
                 for t in [x.strip() for x in subjs.split(",") if x.strip()]:
                     k = _norm_key(_clean_tag_edges(t))
@@ -515,9 +549,11 @@ class MetadataUnifierModule:
                 series_map[k] = _pick_best_variant(cnts, prefer_hyphen=True)
 
         candidates: List[Tuple[Path, bool]] = []
-        for rel_path, subjs, ser, auth, sort_auth, pub_date, lang in rows:
+        for rel_path, subjs, ser, auth, sort_auth, pub_date, lang, desc in rows:
             needs = False
             check_lang = False
+            if desc and DOUBLE_ENTITY_RE.search(desc):
+                needs = True
             if (auth and auth.strip() != "VV.AA." and COLLECTIVE_META_RE.match(auth.strip())) or (
                 sort_auth and sort_auth.strip() != "VV.AA." and COLLECTIVE_META_RE.match(sort_auth.strip())
             ):
