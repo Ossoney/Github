@@ -141,17 +141,29 @@ def _strip_version_tag(filename: str) -> str:
     cleaned = re.sub(r'[^a-z0-9]+', ' ', norm)
     return ' '.join(cleaned.split()).strip()
 
+def _extract_epl_id(filename: str) -> str:
+    """Extrae el ID numérico de catálogo ePubLibre (ej. '[67157]' -> '67157') si existe."""
+    m = re.findall(r'\[\s*([0-9]{4,7})\s*\]', filename)
+    return m[-1] if m else ""
+
+
 def _check_version_only_difference(group_items: List[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], Optional[List[Dict[str, Any]]]]:
     """
-    Si en un grupo de duplicados TODOS los libros tienen exactamente el mismo nombre base
-    y la ÚNICA diferencia entre ellos es la versión (o la ausencia de ella),
-    retorna: (winner_item, [loser_items])
+    Si en un grupo de duplicados TODOS los libros representan exactamente la misma obra
+    (mismo nombre base, mismas palabras normalizadas independientemente del orden de
+    partículas como 'de'/'del', o mismo ID de catálogo ePubLibre [67157]) y solo difieren
+    en la revisión, retorna: (winner_item, [loser_items])
     """
     if len(group_items) < 2:
         return None, None
 
     base_names = [_strip_version_tag(item['file'].name) for item in group_items]
-    if len(set(base_names)) != 1:
+    same_base = len(set(base_names)) == 1
+    same_sorted_words = len({' '.join(sorted(b.split())) for b in base_names}) == 1
+    epl_ids = [_extract_epl_id(item['file'].name) for item in group_items]
+    same_epl_id = bool(epl_ids[0]) and len(set(epl_ids)) == 1
+
+    if not (same_base or same_sorted_words or same_epl_id):
         return None, None
 
     scored = []
