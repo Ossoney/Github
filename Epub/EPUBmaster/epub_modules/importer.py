@@ -51,7 +51,9 @@ from .optimizer import OptimizerModule
 from .renamer import RenamerModule
 from .utils import EXCLUDED_DIRS, find_epub_files, load_config, logger
 
-FOREIGN_TAG_RE = re.compile(r"[\[\(]\s*(EN|FR|DE|IT|PT|CA|GL|EU|RU|JA|ZH|NL|PL|SV)\s*[\]\)]", re.IGNORECASE)
+FOREIGN_TAG_RE = re.compile(r"[\[\(]\s*(EN|FR|DE|IT|PT|CA|CAT|EU|EUS|RU|JA|ZH|NL|PL|SV|EO)\s*[\]\)]", re.IGNORECASE)
+ALLOWED_LANG_PREFIXES = ("es", "spa", "gl", "glg")
+ALLOWED_LANG_TAG_RE = re.compile(r"[\[\(]\s*(ES|ESP|GL|GLG)\s*[\]\)]", re.IGNORECASE)
 DIR_YA_EXISTENTES = "1_YA_EXISTENTES"
 DIR_REVISIONES_ANT = "2_REVISIONES_ANTERIORES"
 DIR_CONFLICTOS = "3_CONFLICTOS_REVISAR"
@@ -209,13 +211,29 @@ class BatchImporterModule:
         if exact_dupes:
             print(f"  · Duplicados exactos ya en biblioteca apartados antes de procesar: {exact_dupes}")
 
-        # 1.1 Guardia de idioma extranjero (verifica texto real antes de apartar)
+        # 1.1 Guardia de idioma extranjero: conserva solo castellano (es) y gallego (gl/glg)
         isolated_foreign = 0
         if keep_spanish_only:
             for ep in list(initial_epubs):
-                if FOREIGN_TAG_RE.search(ep.name):
+                if ALLOWED_LANG_TAG_RE.search(ep.name):
+                    continue
+                is_foreign_candidate = bool(FOREIGN_TAG_RE.search(ep.name))
+                if not is_foreign_candidate:
+                    # Comprobar también <dc:language> rápido si no es es/gl/glg
+                    try:
+                        import zipfile as _zf
+                        with _zf.ZipFile(ep, "r") as _z:
+                            opf_n = next((n for n in _z.namelist() if n.lower().endswith(".opf")), None)
+                            if opf_n:
+                                opf_s = _z.read(opf_n).decode("utf-8", errors="ignore")
+                                m_lg = re.search(r"<(?:[a-zA-Z0-9_-]+:)?language\b[^>]*>\s*([^<\s]+)", opf_s, re.I)
+                                if m_lg and not m_lg.group(1).strip().lower().startswith(ALLOWED_LANG_PREFIXES):
+                                    is_foreign_candidate = True
+                    except Exception:
+                        pass
+                if is_foreign_candidate:
                     real_lang = detect_real_epub_language(ep)
-                    if real_lang and not real_lang.lower().startswith("es"):
+                    if real_lang and not real_lang.lower().startswith(ALLOWED_LANG_PREFIXES):
                         isolated_foreign += 1
                         if dry_run:
                             print(f"  [SIMULACIÓN] Idioma extranjero ({real_lang}): se apartaría '{ep.name}' a {DIR_OTRO_IDIOMA}/")

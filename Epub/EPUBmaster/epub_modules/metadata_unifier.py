@@ -580,9 +580,10 @@ class MetadataUnifierModule:
                 needs = True
             if not needs and pub_date and BAD_DATE_RE.match(pub_date.strip()):
                 needs = True
-            if lang and not lang.lower().startswith("es"):
-                needs = True
-                check_lang = True
+            if lang and not lang.lower().startswith(("es", "spa", "gl", "glg")):
+                if not re.search(r"[\[\(]\s*(?:GL|GLG)\s*[\]\)]", rel_path, re.I):
+                    needs = True
+                    check_lang = True
 
             if needs:
                 fp = folder / rel_path
