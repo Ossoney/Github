@@ -209,14 +209,14 @@ const selected = new Set();
 GROUPS.forEach(g => g.files.forEach(f => {{ if (f.precheck) selected.add(f.path); }}));
 function togglePath(p, cb) {{ if (cb.checked) selected.add(p); else selected.delete(p); cb.closest('.frow').classList.toggle('checked', cb.checked); updateCount(); }}
 function updateCount() {{ document.getElementById('selCount').textContent = `${{selected.size}} seleccionados`; }}
-function esc(s) {{ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }}
+function esc(s) {{ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }}
 function render() {{
   const q = document.getElementById('search').value.trim().toLowerCase();
   const filtered = GROUPS.filter(g => !q || g.clave.toLowerCase().includes(q) || g.files.some(f => f.name.toLowerCase().includes(q)));
   document.getElementById('list').innerHTML = filtered.map(g => {{
     const rows = g.files.map(f => {{
       const chk = selected.has(f.path);
-      return `<div class="frow ${{chk?'checked':''}}"><label><input type="checkbox" ${{chk?'checked':''}} onchange="togglePath(${{JSON.stringify(f.path)}},this)"><span>${{esc(f.name)}}</span></label><span class="fsize">${{f.size_kb.toFixed(1)}} KB</span></div>`;
+      return `<div class="frow ${{chk?'checked':''}}"><label><input type="checkbox" ${{chk?'checked':''}} data-path="${{esc(f.path)}}" onchange="togglePath(this.dataset.path,this)"><span>${{esc(f.name)}}</span></label><span class="fsize">${{f.size_kb.toFixed(1)}} KB</span></div>`;
     }}).join('');
     return `<div class="group"><div class="ghead"><span><strong>#${{g.id}}</strong> · ${{esc(g.clave)}}</span></div>${{rows}}</div>`;
   }}).join('');
