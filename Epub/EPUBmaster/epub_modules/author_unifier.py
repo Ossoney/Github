@@ -45,14 +45,194 @@ COLLECTIVE_AUTHOR_RE = re.compile(
     re.IGNORECASE,
 )
 
+UNAMBIGUOUS_HISPANIC_SURNAMES = {
+    "garcia", "gonzalez", "rodriguez", "fernandez", "lopez", "martinez",
+    "sanchez", "perez", "gomez", "jimenez", "ruiz", "hernandez", "diaz",
+    "moreno", "munoz", "alvarez", "romero", "gutierrez", "navarro", "torres",
+    "dominguez", "vazquez", "ramos", "ramirez", "serrano", "blanco", "molina",
+    "morales", "suarez", "ortega", "delgado", "castro", "ortiz", "rubio",
+    "marin", "sanz", "nunez", "iglesias", "medina", "garrido", "cortes",
+    "castillo", "lozano", "guerrero", "cano", "prieto", "mendez", "calvo",
+    "gallego", "marquez", "herrera", "pena", "flores", "cabrera", "campos",
+    "vega", "fuentes", "carrasco", "diez", "caballero", "nieto", "aguilar",
+    "santana", "herrero", "montero", "hidalgo", "gimenez", "ibanez", "ferrer",
+    "duran", "benitez", "mora", "vargas", "arias", "carmona", "crespo",
+    "soto", "saez", "velasco", "moya", "soler", "parra", "gallardo", "rojas",
+    "pardo", "merino", "espinosa", "izquierdo", "lara", "rivas", "silva",
+    "rivera", "casado", "arroyo", "redondo", "camacho", "otero", "luque",
+    "galan", "montes", "rios", "sierra", "segura", "carrillo", "soriano",
+    "mendoza", "cervantes", "quevedo", "calderon", "baroja", "unamuno",
+    "machado", "borges", "cortazar", "allende", "zaragoza", "gellida",
+    "reverte", "zafon", "trujillo", "escobar", "pombo", "valera", "becquer",
+    "cernuda", "alberti", "aleixandre", "guillen", "salinas", "delibes",
+    "marias", "millas", "sampedro", "chirbes", "cercas", "bolano", "rulfo",
+    "onetti", "benedetti", "sabato", "carpentier", "neruda", "vallejo",
+    "galdos", "lorca", "gaite", "bazan", "montalban", "llosa", "curto",
+    "valle", "inclan", "ayala", "aznar", "baquero", "barral", "berlanga",
+    "blasco", "camino", "canovas", "cardenal", "castellanos", "chacon",
+    "corral", "cuenca", "cuevas", "duque", "echeverria", "elizondo",
+    "esquivel", "estrada", "fajardo", "figueroa", "fonseca", "galindo",
+    "galvez", "garzon", "gracia", "guerra", "guzman", "heredia", "hurtado",
+    "infante", "jauregui", "jurado", "laguna", "leal", "linares", "llorente",
+    "luna", "maldonado", "manrique", "manzano", "mata", "mateos", "mejias",
+    "mesa", "miranda", "montoya", "murillo", "narvaez", "neira", "novoa",
+    "ochoa", "ojeda", "oliva", "olivares", "ordonez", "orozco", "osorio",
+    "oviedo", "pacheco", "padilla", "palacios", "palma", "paredes", "pedraza",
+    "pelayo", "peralta", "pereda", "pereira", "pineda", "pino", "pinto",
+    "plaza", "ponce", "portillo", "pozo", "prado", "puente", "puerta", "puga",
+    "quintero", "quiros", "real", "reina", "rendon", "requena", "rincon",
+    "robles", "roca", "rocha", "rodas", "roldan", "rosales", "rosas", "rueda",
+    "saavedra", "saenz", "salas", "salazar", "salgado", "samaniego",
+    "sandoval", "sanmartin", "santamaria", "sarmiento", "segovia",
+    "sepulveda", "sevilla", "solis", "soria", "taboada", "tamayo", "tapia",
+    "tejada", "tejera", "tellez", "teruel", "toledo", "toro", "torre",
+    "tovar", "trevino", "ulloa", "urbina", "uribe", "valdes", "valdivia",
+    "valencia", "valenzuela", "valverde", "varela", "vasquez", "vela",
+    "velazquez", "velez", "venegas", "vergara", "viana", "villalba",
+    "villalobos", "villanueva", "villar", "villegas", "vivas", "zambrano",
+    "zamora", "zapata", "zurita",
+}
+
+AMBIGUOUS_HISPANIC_SURNAMES = {
+    "martin", "alonso", "leon", "cruz", "reyes", "santos", "gil", "vidal",
+    "roman", "pascual", "vicente", "lorenzo", "esteban", "santiago", "marcos",
+    "franco", "bravo", "salvador", "pastor", "rey", "vera", "marti", "oliver",
+}
+
+HISPANIC_FIRST_NAMES = {
+    "antonio", "juan", "manuel", "francisco", "maria", "pedro", "miguel",
+    "carlos", "javier", "fernando", "luis", "jorge", "alberto", "alejandro",
+    "enrique", "rafael", "pablo", "sergio", "diego", "andres", "eduardo",
+    "ramon", "ignacio", "ricardo", "vicente", "emilio", "joaquin", "angel",
+    "alfonso", "arturo", "cesar", "federico", "felipe", "gabriel", "gonzalo",
+    "guillermo", "gustavo", "hector", "hugo", "ivan", "jaime", "jesus",
+    "julian", "lorenzo", "marcos", "mariano", "mario", "mateo", "nicolas",
+    "oscar", "raul", "roberto", "rodrigo", "ruben", "salvador", "santiago",
+    "sebastian", "tomas", "victor", "ana", "beatriz", "blanca", "carmen",
+    "clara", "cristina", "dolores", "elena", "elisa", "emilia", "esther",
+    "eva", "ines", "irene", "isabel", "julia", "laura", "lucia", "luisa",
+    "magdalena", "manuela", "margarita", "marta", "mercedes", "monica",
+    "natalia", "nuria", "olga", "paloma", "patricia", "paula", "pilar",
+    "raquel", "rocio", "rosa", "rosario", "sara", "silvia", "sofia", "sonia",
+    "susana", "teresa", "veronica", "victoria", "virginia", "yolanda",
+    "adelaida", "alicia", "almudena", "amparo", "angeles", "antonia",
+    "asuncion", "begona", "carolina", "catalina", "celia", "concepcion",
+    "consuelo", "encarna", "esperanza", "estefania", "fatima", "francisca",
+    "gema", "gloria", "guadalupe", "josefa", "juana", "leticia", "lola",
+    "lorena", "macarena", "mar", "marina", "milagros", "miriam", "montserrat",
+    "nerea", "nieves", "noelia", "paz", "remedios", "sandra", "soledad",
+    "trinidad", "vanesa", "adolfo", "agustin", "aitor", "alvaro", "amadeo",
+    "anselmo", "armando", "augusto", "aurelio", "baltasar", "benito",
+    "bernardo", "borja", "camilo", "carmelo", "cayetano", "claudio",
+    "clemente", "cristobal", "damian", "dario", "domingo", "edmundo", "efren",
+    "elias", "eloy", "ernesto", "esteban", "eugenio", "eusebio", "fabian",
+    "felix", "fermin", "fidel", "florencio", "fulgencio", "gaspar", "genaro",
+    "gerardo", "german", "gregorio", "hernan", "hilario", "horacio",
+    "humberto", "iker", "isidro", "ismael", "jacinto", "jairo", "jeronimo",
+    "jon", "jordi", "josep", "josue", "julio", "justo", "lazaro", "leandro",
+    "leon", "leonardo", "leopoldo", "lisandro", "lope", "luciano", "lucio",
+    "marcial", "matias", "mauricio", "mauro", "maximo", "melchor", "modesto",
+    "nestor", "octavio", "omar", "oriol", "orlando", "oswaldo", "patricio",
+    "pau", "pelayo", "placido", "prudencio", "ramiro", "reinaldo", "rene",
+    "rodolfo", "rogelio", "rolando", "roman", "roque", "ruperto", "samuel",
+    "sancho", "saturnino", "saul", "segundo", "severo", "simon", "teodoro",
+    "tirso", "ulises", "urbano", "valentin", "valerio", "vasco", "ventura",
+    "wenceslao", "xavier", "xose", "jose", "fco", "ma",
+}
+
+NO_INVERT_EXACT = {
+    "lao tse", "sun tzu", "boileau narcejac", "erckmann chatrian",
+    "alain fournier", "el greco", "san juan de la cruz", "santa teresa de jesus",
+    "sor juana ines de la cruz", "fray luis de leon", "anonimo", "vv.aa.",
+}
+
+NO_INVERT_PREFIXES = (
+    "abate ", "al ", "el ", "san ", "santa ", "sor ", "fray ", "don ", "dona ",
+    "conde ", "marques ", "duque ", "rey ", "papa ", "maestro ", "doctor ",
+)
+
+
+def _strip_accents_low(s: str) -> str:
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii").lower()
+
+
+def normalize_author_structure(author: str) -> str:
+    """
+    Normaliza la estructura bibliográfica del autor:
+      - Coautores con ';' -> ' & '
+      - Partículas 'Le Carré' / 'Le Guin' / 'Le Fanu' al inicio
+      - Partículas 'de/del/de la/de los/de las' al inicio -> movidas tras el nombre
+      - Apellidos compuestos hispanos ('Galdós, Benito Pérez' -> 'Pérez Galdós, Benito',
+        'Fabra, Jordi Sierra i' -> 'Sierra i Fabra, Jordi')
+      - Autores sin coma de 2+ palabras ('Ramon J Sender' -> 'Sender, Ramon J')
+    """
+    a = author.strip()
+    if not a or COLLECTIVE_AUTHOR_RE.match(a):
+        return "VV.AA." if a and COLLECTIVE_AUTHOR_RE.match(a) else a
+
+    if ";" in a and "&" not in a:
+        return re.sub(r"\s*;\s*", " & ", a)
+
+    if " & " in a:
+        return a
+
+    m_le = re.match(r"^(Carré|Carre|Guin|Fanu),\s*(.+?)\s+[Ll]e$", a)
+    if m_le:
+        return f"Le {m_le.group(1)}, {m_le.group(2)}"
+
+    m_de = re.match(r"^(de\s+las|de\s+los|de\s+la|del|de)\s+([^,]+),\s*(.+)$", a, re.IGNORECASE)
+    if m_de:
+        part = m_de.group(1).lower()
+        surn = m_de.group(2).strip()
+        giv = m_de.group(3).strip()
+        return f"{surn}, {giv} {part}"
+
+    if "," in a:
+        left, right = [x.strip() for x in a.split(",", 1)]
+        r_words = right.split()
+        l_words = left.split()
+
+        if len(l_words) == 1 and len(r_words) >= 3 and r_words[-1].lower() in ("i", "y"):
+            cand_surn = r_words[-2]
+            conj = r_words[-1].lower()
+            cand_norm = _strip_accents_low(cand_surn).strip(".,;:")
+            first_norm = _strip_accents_low(r_words[0]).strip(".,;:")
+            if cand_norm in UNAMBIGUOUS_HISPANIC_SURNAMES or first_norm in HISPANIC_FIRST_NAMES:
+                return f"{cand_surn} {conj} {left}, {' '.join(r_words[:-2])}"
+
+        if len(l_words) == 1 and len(r_words) >= 2:
+            last_r = r_words[-1]
+            last_norm = _strip_accents_low(last_r).strip(".,;:")
+            first_norm = _strip_accents_low(r_words[0]).strip(".,;:")
+            if not last_r.endswith(".") and len(last_norm) >= 3:
+                if last_norm in UNAMBIGUOUS_HISPANIC_SURNAMES:
+                    return f"{last_r} {left}, {' '.join(r_words[:-1])}"
+                if last_norm in AMBIGUOUS_HISPANIC_SURNAMES and first_norm in HISPANIC_FIRST_NAMES:
+                    return f"{last_r} {left}, {' '.join(r_words[:-1])}"
+
+    if "," not in a and len(a.split()) >= 2:
+        low_clean = _strip_accents_low(a)
+        if low_clean not in NO_INVERT_EXACT and not low_clean.startswith(NO_INVERT_PREFIXES):
+            words = a.split()
+            if len(words) == 3 and _strip_accents_low(words[1]).strip(".,;:") in UNAMBIGUOUS_HISPANIC_SURNAMES:
+                return f"{words[1]} {words[2]}, {words[0]}"
+            return f"{words[-1]}, {' '.join(words[:-1])}"
+
+    return a
+
 
 def author_canonical_key(author_str: str) -> str:
-    """Clave normalizada sin tildes, puntuación ni espacios para agrupar variantes del mismo autor."""
+    """Clave normalizada sin tildes, puntuación ni orden de palabras para agrupar variantes del mismo autor."""
     if not author_str:
         return ""
     if COLLECTIVE_AUTHOR_RE.match(author_str.strip()):
         return "vvaa"
-    norm = unicodedata.normalize("NFKD", author_str).encode("ascii", "ignore").decode("ascii").lower()
+    norm = _strip_accents_low(author_str)
+    if "&" in author_str or ";" in author_str:
+        return re.sub(r"[^a-z]", "", norm)
+    words = re.findall(r"[a-z]+", norm)
+    if len(words) >= 2:
+        return " ".join(sorted(words))
     return re.sub(r"[^a-z]", "", norm)
 
 
@@ -167,6 +347,7 @@ class AuthorUnifierModule:
         epubs: List[Path],
         clean_dirty_tags: bool = True,
         move_series_prefix: bool = True,
+        normalize_structure: bool = True,
     ) -> Dict[str, Any]:
         """
         Analiza todos los EPUBs (100% solo lectura sobre nombres) y construye el plan exacto:
@@ -174,15 +355,16 @@ class AuthorUnifierModule:
           - actions: lista de {'file', 'new_name', 'old_author', 'new_author', 'reasons'}
         """
         norm_to_variants: Dict[str, Counter] = defaultdict(Counter)
-        parsed_cache: List[Tuple[Path, str, str, str]] = []
+        parsed_cache: List[Tuple[Path, str, str, str, str]] = []
 
         for p in epubs:
             prefix, auth, right = extract_prefix_author_title(p.name)
-            parsed_cache.append((p, prefix, auth, right))
-            if auth and len(auth) >= 3:
-                k = author_canonical_key(auth)
+            struct_auth = normalize_author_structure(auth) if (auth and normalize_structure) else auth
+            parsed_cache.append((p, prefix, auth, struct_auth, right))
+            if struct_auth and len(struct_auth) >= 3:
+                k = author_canonical_key(struct_auth)
                 if k:
-                    norm_to_variants[k][auth] += 1
+                    norm_to_variants[k][struct_auth] += 1
 
         # Mapa de variante -> forma canónica
         variant_to_canon: Dict[str, str] = {}
@@ -206,10 +388,10 @@ class AuthorUnifierModule:
         variant_groups.sort(key=lambda g: g["affected_count"], reverse=True)
 
         actions: List[Dict[str, Any]] = []
-        for p, prefix, auth, right in parsed_cache:
+        for p, prefix, auth, struct_auth, right in parsed_cache:
             reasons: List[str] = []
             cur_auth = auth
-            new_auth = variant_to_canon.get(auth, auth) if auth else auth
+            new_auth = variant_to_canon.get(struct_auth, struct_auth) if struct_auth else auth
             if new_auth != auth:
                 reasons.append(f"autor '{auth}' -> '{new_auth}'")
                 cur_auth = new_auth

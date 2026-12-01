@@ -90,6 +90,19 @@ class TestAuthorUnifier(unittest.TestCase):
         self.assertTrue((sub / "Dick, Philip K - Valis.epub").is_file())
         self.assertFalse(p_valis.exists())
 
+    def test_normalize_author_structure(self):
+        from epub_modules.author_unifier import normalize_author_structure
+
+        self.assertEqual(normalize_author_structure("Galdós, Benito Pérez"), "Pérez Galdós, Benito")
+        self.assertEqual(normalize_author_structure("Gaite, Carmen Martín"), "Martín Gaite, Carmen")
+        self.assertEqual(normalize_author_structure("Fabra, Jordi Sierra i"), "Sierra i Fabra, Jordi")
+        self.assertEqual(normalize_author_structure("de Balzac, Honoré"), "Balzac, Honoré de")
+        self.assertEqual(normalize_author_structure("Carré, John le"), "Le Carré, John")
+        self.assertEqual(normalize_author_structure("Ramon J Sender"), "Sender, Ramon J")
+        self.assertEqual(normalize_author_structure("James Oliver Curwood"), "Curwood, James Oliver")
+        self.assertEqual(normalize_author_structure("Lao Tsé"), "Lao Tsé")
+        self.assertEqual(normalize_author_structure("A, B; C, D"), "A, B & C, D")
+
 
 if __name__ == "__main__":
     unittest.main()
