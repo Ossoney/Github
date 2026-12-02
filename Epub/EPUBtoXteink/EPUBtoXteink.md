@@ -1,9 +1,9 @@
 # EPUBtoXteink
 
 ## 📖 ¿Qué hace y para qué sirve?
-``EPUBtoXteink.py`` es una potente utilidad de optimización creada para adaptar libros electrónicos (EPUBs) de gran tamaño o con mucho formato, para que sean perfectamente legibles en lectores de tinta electrónica (e-readers) con hardware muy limitado, como los modelos **Xteink X3** y **Xteink X4 / X4 Pro**.
+`EPUBtoXteink.py` es una utilidad de optimización creada para adaptar libros electrónicos (EPUBs) y fondos de pantalla a lectores de tinta electrónica (e-readers) con hardware limitado, como los modelos **Xteink X3**, **Xteink X4** y **Xteink X4 Pro**.
 
-Los lectores de tinta electrónica de gama baja suelen congelarse, sufrir cuelgues por falta de RAM, o no mostrar bien las imágenes en color. Este programa soluciona todo eso al purgar el código innecesario, dividir los capítulos inmensos, y procesar todas las imágenes en el formato óptimo para cada dispositivo. Genera un nuevo archivo **``_X3.epub``**, **``_X4.epub``** o **``_X4p.epub``** (según el modelo elegido) sumamente ligero y estable, trasladando automáticamente el archivo original a la subcarpeta **``ORIGINAL/``** y mostrando al final un resumen con el número de archivos tratados y la variación de tamaño.
+Los lectores de tinta electrónica de gama baja suelen congelarse, sufrir cuelgues por falta de RAM o renderizar mal las imágenes en color y el CSS complejo. Este programa soluciona todo eso al purgar fuentes, CSS externos y páginas vacías, reparar codificaciones corruptas (mojibake), dividir los capítulos inmensos por tamaño exacto en bytes y procesar todas las imágenes al formato nativo del panel. Genera un nuevo archivo **`_X3.epub`**, **`_X4.epub`** o **`_X4p.epub`** mediante escritura atómica (`.tmp`), traslada de forma segura el original a la subcarpeta **`ORIGINAL/`** (preservando el árbol de subcarpetas y sin sobrescribir copias distintas) y muestra al final un resumen con estadísticas de tamaño y tiempo.
 
 ### 📱 Perfiles de Dispositivo Soportados
 
@@ -13,66 +13,79 @@ Los lectores de tinta electrónica de gama baja suelen congelarse, sufrir cuelgu
 | **Xteink X4** | [2] | 4.3" | 480 × 800 px | ≈220 | 128 MB / ESP32-S3R8 | `_X4` |
 | **Xteink X4 Pro** | [3] | 4.3" | 480 × 800 px | ≈220 | 128 MB / ESP32-S3R8 | `_X4p` |
 
-Al arrancar, el programa pregunta tu modelo y carga el perfil de resolución correcto. El umbral de splitting (300 KB) es idéntico en todos los modelos por compartir la misma restricción de RAM por página.
+Al arrancar, el programa recuerda tu último modelo, carpeta, modo de escaneo y ajustes de fondo en `config.json`. El umbral de splitting (300 KB por capítulo) es idéntico en todos los modelos por compartir la misma restricción de RAM por página.
 
 ## ⚙️ Funciones Principales
 
-- **``_optimize_image(file_path)``**: Núcleo de procesamiento visual. Pipeline de 6 pasos:
-  1. Elimina imágenes decorativas diminutas (≤ 15 px).
-  2. Redimensiona al máximo de la pantalla del dispositivo (X3: 480×640 px, X4: 480×800 px).
-  3. Aplana canal Alpha sobre fondo blanco (evita fondos negros en PNGs transparentes).
-  4. Convierte a escala de grises de 8 bits.
-  5. Aplica **Dithering Floyd-Steinberg cuantizado a los 4 niveles de gris nativos del panel** E-Ink: negro ``#000000``, gris oscuro ``#555555``, gris claro ``#AAAAAA``, blanco ``#FFFFFF``. Cuantizar aquí (en el PC) evita que el ESP32 consuma RAM haciéndolo en tiempo real.
-  6. Guarda como **BMP 24 bits RGB** — el formato más compatible con todos los firmwares del X4 Pro (CrossPoint, CrossInk y oficial). El formato 24 bits elimina la tabla de paleta (CLUT) que causaba colores invertidos. Los 4 valores RGB posibles coinciden exactamente con los 4 estados físicos del panel.
+- **Validación de seguridad (`_has_drm`, `_safe_extract_zip`)**:
+  - Detecta archivos EPUB protegidos con DRM (`META-INF/encryption.xml`, ignorando la ofuscación estándar de fuentes IDPF/Adobe) y los omite sin dañarlos ni moverlos.
+  - Valida las rutas del archivo ZIP antes de extraer para evitar ataques *Zip Slip*.
+- **Pipeline de imágenes multihilo (`_optimize_image`)**:
+  1. Corrige orientación EXIF automáticamente (`ImageOps.exif_transpose`).
+  2. Elimina miniaturas decorativas (≤ 15 px) e imágenes interiores totalmente blancas o negras sólidas.
+  3. Redimensiona al máximo de la pantalla del dispositivo (X3: 480×640 px, X4/X4p: 480×800 px).
+  4. Aplana canal Alpha (`RGBA`, `LA`, `PA`, `P` transparente) sobre fondo blanco.
+  5. **Portadas**: escala de grises limpia en **JPEG** (calidad 95) para compatibilidad con el *bookshelf*.
+  6. **Imágenes interiores**: **Dithering Floyd-Steinberg** cuantizado a los 4 niveles de gris nativos del panel (`#000000`, `#555555`, `#AAAAAA`, `#FFFFFF`) guardado como **BMP 24 bits RGB** sin paleta CLUT, garantizando extensión en minúsculas incluso en Windows.
+- **Limpieza HTML/XHTML y reparación de mojibake (`clean_mojibake_and_typography`, `_purge_html_soup`, `_is_empty_or_blank_html`)**:
+  - Repara errores habituales de doble codificación UTF-8 (`camiÃ³n` → `camión`, `Â¿` → `¿`) y elimina BOM residuales.
+  - Preserva XHTML válido con `lxml` en modo XML cuando el documento está bien formado (manteniendo `<br/>`, `<img .../>` y atributos SVG `viewBox`/`xlink:href`), con fallback automático a parser HTML si el archivo original está mal formado.
+  - Elimina scripts, `<style>`, `<link rel="stylesheet">`, archivos `.css` externos, fuentes (`.ttf`, `.otf`, `.woff`, `.woff2`), iframes, multimedia y atributos `style`/`class`.
+  - Detecta y elimina páginas en blanco o vacías (sin texto ni imágenes reales), preservando portadas y tablas de contenidos.
+  - Actualiza únicamente las imágenes efectivamente convertidas (resolviendo rutas URL-encoded como `%20`) y retira las referencias de imágenes eliminadas.
+- **Splitting exacto por bytes (`_optimize_and_split_html`)**:
+  - Divide capítulos > 300 KB agrupando nodos hijos por tamaño acumulado real en bytes en una sola pasada (`_part2`, `_part3`, ...), garantizando que **todos** los fragmentos —incluida la parte 1— queden por debajo del umbral.
+- **Actualización consolidada de manifiestos (`_update_opf`, `_patch_ncx`, `_patch_nav`)**:
+  - Lee y escribe `content.opf` en una sola pasada: retira fuentes, CSS, imágenes y páginas borradas, actualiza extensiones/media-types de imágenes y registra todos los capítulos divididos en `manifest` y `spine`.
+  - Sincroniza `toc.ncx` (EPUB 2) y `nav.xhtml`/`toc.xhtml` (EPUB 3) eliminando enlaces a páginas vacías e insertando las continuaciones de capítulos divididos.
+- **Optimizador de Fondos de Pantalla (`[5]` / `--wallpapers`)**:
+  - Permite configurar brillo, contraste, giro (`0°/90°/180°/270°`), inversión de colores, modo de ajuste (`fit` o recorte centrado `fill`) y tramado (`floyd` o 4 grises puros).
+  - Evita colisiones cuando coexisten imágenes con el mismo nombre y distinta extensión (p. ej. `fondo.jpg` y `fondo.png`).
+- **Traslado seguro a `ORIGINAL/` y Estadísticas**:
+  - Preserva el árbol exacto de subcarpetas dentro de `ORIGINAL/`. Si ya existe un archivo en destino, compara su hash SHA-256: solo descarta duplicados idénticos; si es distinto, guarda con sufijo único ` (1)`, ` (2)`, etc.
+  - Muestra progreso con ETA en lotes grandes y un resumen final bilingüe (ES/EN) con archivos tratados, omitidos/errores, originales movidos, peso original vs. optimizado, porcentaje de reducción o incremento, desglose por archivo y tiempo total.
+- **Escaneo Recursivo (`[6]` / `--recursive` / `--no-recursive`)**:
+  - Permite incluir o excluir subcarpetas, ignorando siempre carpetas reservadas (`ORIGINAL`, `DOUBT`, `QUARANTINE`, `.git`, etc.) sin distinguir mayúsculas/minúsculas.
+- **Logger con rotación**:
+  - Guarda el registro en `EPUBtoXteink.log` (carpeta del programa) con rotación automática (`2 MB × 3 copias`).
 
-  El fichero original (.jpg, .png, .webp, etc.) se elimina automáticamente tras crear el .bmp.
+## 🚀 Uso por Línea de Comandos (CLI) y Menú Interactivo
 
-- **``select_device()``**: Selector de modelo al inicio y desde la opción [4] del menú. Carga el perfil de resolución correcto para que las imágenes se adapten con precisión al hardware real.
-
-- **``_purge_html_soup(soup)``**: Limpia el HTML interno del libro eliminando scripts, CSS pesados, iframes, audios y clases de estilo. **También reescribe todos los atributos ``src`` de ``<img>`` y ``<image>`` para apuntar a los nuevos ficheros ``.bmp``**, incluyendo elementos SVG con ``xlink:href``.
-
-- **``_optimize_and_split_html(file_path, opf_modifier_queue)``**: Si un capítulo HTML supera 300 KB, lo divide en dos partes. El proceso es **iterativo**: si la parte resultante sigue siendo demasiado grande, vuelve a dividirse hasta que todos los fragmentos quedan bajo el umbral. Evita cuelgues de RAM en el e-reader.
-
-- **``_patch_opf_images(temp_dir)``**: Tras convertir las imágenes a BMP, actualiza el manifiesto OPF reemplazando todos los ``href`` de imágenes por sus equivalentes ``.bmp`` y fijando el ``media-type`` a ``image/bmp``. Usa ``lxml.etree`` cuando está disponible (fallback a BeautifulSoup).
-
-- **``_patch_opf_manifest(...)``**: Tras dividir capítulos, reescribe el OPF añadiendo los nuevos ``_part2`` en el orden correcto. Usa **``lxml.etree``** nativo para preservar namespaces XML con total fidelidad.
-
-- **``_patch_ncx(...)``**: Actualiza el **``toc.ncx``** (tabla de contenidos EPUB 2): inserta un ``navPoint`` "(cont.)" por cada capítulo dividido y renumera todos los ``playOrder`` secuencialmente. Usa ``lxml.etree`` o BeautifulSoup como fallback.
-
-- **``_patch_nav(...)``**: Actualiza el archivo de navegación **``nav.xhtml`` / ``toc.xhtml``** (estándar EPUB 3): inserta los nuevos enlaces de lista ``<li>`` "(cont.)" para mantener la tabla de contenidos interactiva sincronizada.
-
-- **``process_single_epub(epub)``**: Orquesta el flujo completo de un libro: extracción, procesado multihilo de imágenes, actualización del OPF de imágenes, limpieza y splitting de HTML, parcheo del OPF, NCX y NAV, y reempaquetado en EPUB estándar.
-
-## 🚀 Uso por Línea de Comandos (CLI) y Persistencia
-Además del menú interactivo, el programa permite ejecutar optimizaciones directas por terminal:
 ```bash
-# Optimizar una carpeta completa
-python EPUBtoXteink.py "C:\MisLibros" --device X4p
+# Abrir menú interactivo
+python EPUBtoXteink.py
+
+# Optimizar una carpeta completa (recursivo)
+python EPUBtoXteink.py "C:\MisLibros" --device X4p --recursive
+
+# Optimizar en paralelo con 4 hilos de libros
+python EPUBtoXteink.py "C:\MisLibros" --device X4p --jobs 4
+
+# Solo carpeta raíz (sin subcarpetas)
+python EPUBtoXteink.py "C:\MisLibros" --no-recursive
 
 # Optimizar un único archivo EPUB
 python EPUBtoXteink.py "C:\MisLibros\libro.epub" --device X4p
 
-# Simulación (Dry-Run) sin modificar archivos
-python EPUBtoXteink.py "C:\MisLibros\libro.epub" --dry-run
+# Simulación (Dry-Run) sin modificar ni mover archivos
+python EPUBtoXteink.py "C:\MisLibros" --dry-run
+
+# Optimizar imágenes como fondos de pantalla (recorte centrado + contraste)
+python EPUBtoXteink.py "C:\MisFondos" --wallpapers --device X4p --fill --contrast 1.2
 ```
-El programa almacena automáticamente en **``config.json``** la última carpeta y el modelo seleccionado, permitiendo entrar de inmediato al menú interactivo en los siguientes arranques sin preguntas repetitivas.
 
 ## 📦 Librerías Necesarias
+
 ```bash
-pip install beautifulsoup4 Pillow lxml
+pip install -r EPUBtoXteink_requirements.txt
 ```
 
-- **``beautifulsoup4``**: Navega y modifica los archivos ``.html`` y ``.xml`` internos del EPUB.
-- **``Pillow`` (PIL)**: Redimensionamiento, aplanado Alpha, dithering Floyd-Steinberg y conversión a BMP 24 bits.
-- **``lxml``**: *Opcional pero altamente recomendado*. Parser HTML/XML ultrarrápido; también usado de forma nativa para el parcheo del OPF y del NCX preservando namespaces XML.
+- **`beautifulsoup4`**: Navega y modifica los archivos `.xhtml`/`.html` y `.xml` internos del EPUB.
+- **`Pillow` (PIL)**: Corrección EXIF, redimensionamiento, aplanado Alpha, brillo/contraste, detección de páginas sólidas y dithering Floyd-Steinberg a BMP 24 bits.
+- **`lxml`**: *Opcional pero altamente recomendado*. Parser XML/HTML ultrarrápido que preserva sintaxis XHTML estricta y namespaces en OPF y NCX.
 
-## ✨ Ventajas Relevantes
-- **BMP 24 bits — Máxima Compatibilidad**: Imágenes en BMP sin tabla de paleta (CLUT), RGB 24 bits. Compatible con CrossPoint, CrossInk y firmware oficial sin riesgo de colores invertidos.
-- **4 Grises Nativos del Panel**: El dithering se cuantiza a los 4 niveles físicos exactos del panel E-Ink. El ESP32 recibe la imagen lista para pintar sin gastar RAM en re-cuantizar.
-- **Optimización por Dispositivo**: Resolución adaptada automáticamente al modelo (X3 o X4 / X4 Pro) con perfil independiente por pantalla.
-- **Procesamiento Multihilo**: Imágenes procesadas en paralelo con ``min(8, CPU cores)`` hilos.
-- **Prevención Anti-Crashes**: División iterativa de capítulos — ningún fragmento supera 300 KB sin importar el tamaño original.
-- **OPF y NCX coherentes**: Manifiesto y tabla de contenidos siempre sincronizados tras splitting y conversión de imágenes.
-- **Preservación y Orden de Originales**: Crea el archivo optimizado (``_X3.epub``, ``_X4.epub`` o ``_X4p.epub``) y traslada automáticamente el archivo original a la subcarpeta **``ORIGINAL/``** tras completar la conversión con éxito.
-- **Estadísticas Finales**: Al terminar cada lote o archivo, muestra un resumen claro con el total de archivos tratados, originales trasladados, peso original vs. optimizado, si los archivos se han aligerado o han aumentado de tamaño (en porcentaje y bytes), desglose por archivo y tiempo total.
-- **Bilingüe y Dry-Run**: Interfaz en español o inglés según el sistema. Modo simulación para verificar antes de aplicar.
+## 🧪 Pruebas Automáticas
+
+```bash
+python -m unittest discover -s tests -v
+```
