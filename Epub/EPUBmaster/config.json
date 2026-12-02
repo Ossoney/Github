@@ -1,8 +1,12 @@
 {
   "quality_compression": 75,
   "max_image_width": 1000,
+  "min_savings_pct": 5.0,
+  "min_savings_kb": 50,
+  "enable_png_quantize": true,
+  "enable_font_subset": true,
   "umbral_similitud": 0.85,
-  "recursive_scan": true,
+  "recursive_scan": false,
   "diagnostics_cache_ttl": 30,
   "enable_metadata_cache": true
 }
