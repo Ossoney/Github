@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/lib/db'
 import { Card, CardContent, CardHeader, CardTitle, Button } from '@/components/ui/UI'
 import { cn } from '@/lib/utils'
-import { startOfMonth, endOfMonth } from 'date-fns'
+import { getPeriodRange } from '@/lib/period'
 import { ChevronDown, ChevronRight, Settings } from 'lucide-react'
 import * as LucideIcons from 'lucide-react'
 import Link from 'next/link'
@@ -13,12 +13,11 @@ import { Money } from '@/components/ui/Money' // Import Money
 
 export function BudgetList() {
     const [expandedId, setExpandedId] = useState(null)
-    const { currentDate, selectedWalletId } = useStore() // Use filtered date & wallet
-    const { t } = useLanguage()
+    const { currentDate, selectedWalletId, monthStartDay } = useStore() // Use filtered date & wallet
+    const { t, tCategory } = useLanguage()
 
     const data = useLiveQuery(async () => {
-        const start = startOfMonth(currentDate)
-        const end = endOfMonth(currentDate)
+        const { start, end } = getPeriodRange(currentDate, monthStartDay)
 
         // 1. Get Budgets
         const budgets = await db.budgets.toArray()
@@ -61,6 +60,14 @@ export function BudgetList() {
             return groups[id]
         }
 
+        // Pre-populate categories that have an explicit budget limit (even with 0 spent)
+        budgets.filter(b => b.type === 'category' && b.amount > 0).forEach(b => {
+            const cat = catMap.get(b.categoryId)
+            if (cat && !cat.parentId) {
+                ensureGroup(cat.id)
+            }
+        })
+
         transactions.forEach(tx => {
             totalSpent += tx.amount
             const cat = catMap.get(tx.categoryId)
@@ -84,11 +91,15 @@ export function BudgetList() {
             }
         })
 
-        // Sort by percentage filtered by limit presence, then by amount
+        // Sort: budgeted categories first (by % used desc, then limit desc), then unbudgeted by spent desc
         const sortedGroups = Object.values(groups).sort((a, b) => {
-            // Prioritize those with limits
             if (a.limit > 0 && b.limit === 0) return -1
             if (b.limit > 0 && a.limit === 0) return 1
+            if (a.limit > 0 && b.limit > 0) {
+                const pctDiff = (b.spent / b.limit) - (a.spent / a.limit)
+                if (Math.abs(pctDiff) > 0.001) return pctDiff
+                return b.limit - a.limit
+            }
             return b.spent - a.spent
         })
 
@@ -99,7 +110,7 @@ export function BudgetList() {
                 limit: globalBudget
             }
         }
-    }, [currentDate, selectedWalletId])
+    }, [currentDate, selectedWalletId, monthStartDay])
 
     if (!data) return null
     const { groups, global } = data
@@ -148,6 +159,17 @@ export function BudgetList() {
                                 style={{ width: `${Math.min((global.spent / global.limit) * 100, 100)}%` }}
                             />
                         </div>
+                        <div className="flex justify-end mt-2">
+                            {global.spent > global.limit ? (
+                                <span className="text-xs font-semibold text-rose-400 flex items-center gap-1">
+                                    {t('budget_exceeded')} <Money amount={global.spent - global.limit} />
+                                </span>
+                            ) : (
+                                <span className="text-xs font-medium text-emerald-400/90 flex items-center gap-1">
+                                    {t('budget_remaining')} <Money amount={global.limit - global.spent} />
+                                </span>
+                            )}
+                        </div>
                     </div>
                 )}
 
@@ -173,14 +195,27 @@ export function BudgetList() {
                                         </div>
                                         <div>
                                             <div className="flex items-center gap-1">
-                                                <span className="font-medium text-slate-200">{cat.name}</span>
+                                                <span className="font-medium text-slate-200">{tCategory(cat.name)}</span>
                                                 {hasChildren && (
                                                     isExpanded ? <ChevronDown className="w-3 h-3 text-slate-500" /> : <ChevronRight className="w-3 h-3 text-slate-500" />
                                                 )}
                                             </div>
-                                            <div className="text-xs text-slate-400 flex items-center gap-1">
-                                                <Money amount={group.spent} />
-                                                {hasLimit && <span className="text-slate-600 flex items-center gap-1"> / <Money amount={group.limit} /></span>}
+                                            <div className="text-xs text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                                <span className="flex items-center gap-1">
+                                                    <Money amount={group.spent} />
+                                                    {hasLimit && <span className="text-slate-600 flex items-center gap-1">/ <Money amount={group.limit} /></span>}
+                                                </span>
+                                                {hasLimit && (
+                                                    group.spent > group.limit ? (
+                                                        <span className="text-[11px] font-semibold text-rose-400 flex items-center gap-1">
+                                                            • {t('budget_exceeded')} <Money amount={group.spent - group.limit} />
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-[11px] text-emerald-400/80 flex items-center gap-1">
+                                                            • {t('budget_remaining')} <Money amount={group.limit - group.spent} />
+                                                        </span>
+                                                    )
+                                                )}
                                             </div>
                                         </div>
                                     </div>
@@ -220,7 +255,7 @@ export function BudgetList() {
                                                     <div className="flex justify-between items-center text-sm group/child">
                                                         <span className="text-slate-400 group-hover/child:text-slate-300 transition-colors flex items-center gap-2">
                                                             <div className="w-1.5 h-1.5 rounded-full bg-slate-700" />
-                                                            {child.name}
+                                                            {tCategory(child.name)}
                                                         </span>
                                                         <div className="flex items-center gap-2">
                                                             <span className="text-slate-300"><Money amount={child.spent} /></span>

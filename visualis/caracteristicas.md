@@ -1,4 +1,4 @@
-# 🌟 VISUALIS v1.4.41 (Octubre 2026) - Guía de Funcionalidades
+# 🌟 VISUALIS v1.4.42 (Diciembre 2026) - Guía de Funcionalidades
 
 Visualis es una aplicación de gestión financiera personal diseñada para ser privada, potente y visualmente atractiva. A continuación se detallan todas sus capacidades:
 
@@ -9,6 +9,7 @@ Visualis es una aplicación de gestión financiera personal diseñada para ser p
 * **Resumen Global**: Visualización inmediata del Patrimonio Neto total y balance mensual.
 * **Filtrado por Cuenta**: Las tarjetas de la parte superior permiten filtrar **todo el dashboard** (estadísticas, desgloses, actividad y presupuestos) por una cuenta o proyecto específico.
 * **Selector Temporal e Histórico**: Navegación entre meses y opciones de histórico (6m, 12m, 24m) que aparecen según disponibilidad de datos.
+* **Ciclo Mensual Personalizado (Día de inicio del mes)**: Configurable desde *Configuración > Perfil* (del día 1 al 31, con accesos rápidos para días 1, 15, 25 y 28). Permite alinear todo el tablero, transacciones, presupuestos, resumen emocional, cuentas y gráficos históricos a ciclos de nómina (ej. del 25 de noviembre al 24 de diciembre). Permite elegir si el título principal del tablero muestra el **nombre del mes** (*Diciembre 2026*, donde cae la mayoría de los días) o el **rango de fechas** (*25 nov – 24 dic*), con vista previa en vivo y ajuste automático para meses cortos como febrero.
 * **Histórico Completo (∞)**: Opción para visualizar automáticamente todo el historial disponible desde la primera transacción.
 * **Evolución Mensual con Escalas Claras e Interactivas**: Los gráficos históricos (6m, 12m, 24m, ∞) incorporan eje vertical en euros (base en 0 €, referencias intermedias y techo de escala máxima), interacción hover/touch para inspeccionar el importe exacto de cada mes y etiqueta destacada con el récord mensual alcanzado.
 * **Métrica de Gasto/Ingreso Diario Medio**: Sustitución de la críptica métrica de tendencia por el cálculo exacto de gasto, ingreso o balance medio por día natural del periodo (`XX,XX € / día`), ofreciendo una perspectiva tangible y cotidiana de las finanzas.
@@ -52,7 +53,7 @@ Visualis es una aplicación de gestión financiera personal diseñada para ser p
 
 * **Límites Mensuales**: Establecimiento de techos de gasto por categoría (ej. Máximo 200€ en Ocio al mes).
 * **Seguimiento Visual**: Barras de progreso que indican porcentaje gastado vs disponible.
-* **Alertas Visuales**: Indicadores de color cuando te acercas o excedes el límite.
+* **Alertas Visuales**: Indicadores de color (verde ≤ 80%, naranja 81–99%, rojo ≥ 100%) con visibilidad permanente de categorías presupuestadas desde 0 € gastados y desglose explícito del importe **restante** o **excedido**.
 
 ### **Transacciones Recurrentes**
 

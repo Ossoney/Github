@@ -2,13 +2,16 @@
 
 import { useState, useEffect } from 'react'
 import { Card, CardHeader, CardTitle, CardContent, Button, Input, Switch, useToast, ConfirmDialog } from '@/components/ui/UI'
-import { Languages, Check, Banknote, Palette, Trash2, AlertTriangle, Database, Download, FileSpreadsheet, Upload, User, Camera, Save } from 'lucide-react'
+import { Languages, Check, Banknote, Palette, Trash2, AlertTriangle, Database, Download, FileSpreadsheet, Upload, User, Camera, Save, CalendarRange } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useLanguage, CURRENCIES } from '@/lib/i18n'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/lib/db'
 import { exportToExcel, importFromExcel } from '@/lib/utils'
 import { THEMES } from '@/lib/themes'
+import { useStore } from '@/hooks/useStore'
+import { getPeriodRange, getPeriodAnchorForDate } from '@/lib/period'
+import { format } from 'date-fns'
 
 // ----------------------------------------------------------------------
 // LANGUAGE SETTINGS
@@ -275,6 +278,155 @@ export function ProfileSettings({ className }) {
                 <Button onClick={handleSave} disabled={isSaving} className="w-full">
                     {isSaving ? t('saving') : t('save_profile')} <Save className="w-4 h-4 ml-2" />
                 </Button>
+            </CardContent>
+        </Card>
+    )
+}
+
+// ----------------------------------------------------------------------
+// BILLING CYCLE / CUSTOM MONTH START DAY SETTINGS
+// ----------------------------------------------------------------------
+export function BillingCycleSettings() {
+    const { monthStartDay, setMonthStartDay, periodLabelMode, setPeriodLabelMode } = useStore()
+    const { t, locale } = useLanguage()
+    const { addToast } = useToast()
+
+    const presets = [1, 15, 25, 28]
+    const allDays = Array.from({ length: 31 }, (_, i) => i + 1)
+
+    const handleDayChange = async (newDay) => {
+        await setMonthStartDay(newDay, true)
+        addToast(t('billing_cycle_saved'), 'success')
+    }
+
+    const handleLabelModeChange = async (mode) => {
+        await setPeriodLabelMode(mode, true)
+        addToast(t('billing_cycle_saved'), 'success')
+    }
+
+    // Live preview for today's active period
+    const todayAnchor = getPeriodAnchorForDate(new Date(), monthStartDay)
+    const { start, end, daysCount } = getPeriodRange(todayAnchor, monthStartDay)
+    const previewMonthTitle = format(todayAnchor, 'MMMM yyyy', { locale })
+    const previewRange = `${format(start, 'd MMM', { locale })} – ${format(end, 'd MMM', { locale })}`
+    const isRangePrimary = monthStartDay !== 1 && periodLabelMode === 'range'
+
+    return (
+        <Card className="border-slate-800 bg-slate-900/50">
+            <CardHeader>
+                <CardTitle className="text-slate-200 flex items-center gap-2">
+                    <CalendarRange className="w-5 h-5 text-sky-500" />
+                    {t('billing_cycle_title')}
+                </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+                <p className="text-xs text-slate-400 leading-relaxed">
+                    {t('billing_cycle_desc')}
+                </p>
+
+                {/* Quick Presets */}
+                <div className="grid grid-cols-4 gap-2">
+                    {presets.map((day) => (
+                        <button
+                            key={day}
+                            type="button"
+                            onClick={() => handleDayChange(day)}
+                            className={cn(
+                                "flex flex-col items-center justify-center p-2 rounded-lg border transition-all",
+                                monthStartDay === day
+                                    ? "bg-sky-500/10 border-sky-500 text-sky-400"
+                                    : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700 hover:bg-slate-900"
+                            )}
+                        >
+                            <span className="text-[10px] uppercase opacity-70">{t('billing_cycle_day_label')}</span>
+                            <span className="font-bold text-base">{day}</span>
+                        </button>
+                    ))}
+                </div>
+
+                {/* Exact Day Selector (1-31) */}
+                <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-slate-400 uppercase block">
+                        {t('billing_cycle_select_label')}
+                    </label>
+                    <select
+                        value={monthStartDay}
+                        onChange={(e) => handleDayChange(Number(e.target.value))}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-sky-500 cursor-pointer"
+                    >
+                        {allDays.map((day) => (
+                            <option key={day} value={day} className="bg-slate-950 text-slate-200">
+                                {day === 1
+                                    ? `${t('billing_cycle_day_label')} 1 (${t('billing_cycle_natural')})`
+                                    : `${t('billing_cycle_day_label')} ${day}`
+                                }
+                            </option>
+                        ))}
+                    </select>
+                </div>
+
+                {/* Title Display Mode (only relevant when custom start day != 1) */}
+                {monthStartDay !== 1 && (
+                    <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-slate-400 uppercase block">
+                            {t('billing_cycle_label_mode')}
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                            <button
+                                type="button"
+                                onClick={() => handleLabelModeChange('month')}
+                                className={cn(
+                                    "flex flex-col items-start p-2.5 rounded-lg border transition-all text-left",
+                                    periodLabelMode !== 'range'
+                                        ? "bg-sky-500/10 border-sky-500 text-sky-400"
+                                        : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700 hover:bg-slate-900"
+                                )}
+                            >
+                                <span className="text-xs font-semibold">{t('billing_cycle_mode_month')}</span>
+                                <span className="text-[11px] opacity-70 capitalize">{previewMonthTitle}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleLabelModeChange('range')}
+                                className={cn(
+                                    "flex flex-col items-start p-2.5 rounded-lg border transition-all text-left",
+                                    periodLabelMode === 'range'
+                                        ? "bg-sky-500/10 border-sky-500 text-sky-400"
+                                        : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700 hover:bg-slate-900"
+                                )}
+                            >
+                                <span className="text-xs font-semibold">{t('billing_cycle_mode_range')}</span>
+                                <span className="text-[11px] opacity-70 capitalize">{previewRange}</span>
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Live Active Period Preview */}
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 flex items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold block">
+                            {t('billing_cycle_preview_label')}
+                        </span>
+                        <span className="text-sm font-bold text-slate-200 capitalize block">
+                            {isRangePrimary ? previewRange : previewMonthTitle}
+                        </span>
+                    </div>
+                    <div className="text-right">
+                        <span className="text-xs font-semibold text-sky-400 capitalize block">
+                            {isRangePrimary ? previewMonthTitle : previewRange}
+                        </span>
+                        <span className="text-[10px] text-slate-500 block">
+                            {daysCount} {t('billing_cycle_days')}
+                        </span>
+                    </div>
+                </div>
+
+                {monthStartDay >= 29 && (
+                    <p className="text-[11px] text-amber-400/80 leading-relaxed">
+                        {t('billing_cycle_short_month_note')}
+                    </p>
+                )}
             </CardContent>
         </Card>
     )

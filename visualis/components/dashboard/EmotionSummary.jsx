@@ -3,16 +3,15 @@ import { db } from '@/lib/db'
 import { Card } from '@/components/ui/UI'
 import { Money } from '@/components/ui/Money'
 import { useLanguage } from '@/lib/i18n'
-import { startOfMonth, endOfMonth } from 'date-fns'
+import { getPeriodRange } from '@/lib/period'
 import { useStore } from '@/hooks/useStore'
 
 export function EmotionSummary() {
-    const { currentDate } = useStore()
+    const { currentDate, monthStartDay } = useStore()
     const { t, symbol } = useLanguage()
 
     const emotionStats = useLiveQuery(async () => {
-        const start = startOfMonth(currentDate)
-        const end = endOfMonth(currentDate)
+        const { start, end } = getPeriodRange(currentDate, monthStartDay)
 
         const txs = await db.transactions
             .where('date')
@@ -43,7 +42,7 @@ export function EmotionSummary() {
             }))
             .sort((a, b) => b.amount - a.amount)
 
-    }, [currentDate])
+    }, [currentDate, monthStartDay])
 
     if (!emotionStats || emotionStats.length === 0) return null
 

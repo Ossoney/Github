@@ -1,5 +1,18 @@
 # 📜 Changelog - VISUALIS
 
+## [1.4.42] - 2026-12-17
+
+### Added
+
+- **Ciclo Mensual Personalizado (Día de inicio del periodo financiero)**:
+  - Creado módulo centralizado `lib/period.js` con cálculo de periodos continuos sin huecos ni solapamientos (`getPeriodRange`, `getPeriodAnchorForDate`, `formatPeriodRange`) para cualquier día de inicio del 1 al 31, con ajuste automático en meses cortos (ej. febrero).
+  - Convención inteligente por mayoría de días: un periodo del 25 nov al 24 dic se nombra como **Diciembre** y muestra el subtítulo `25 nov – 24 dic` en el selector mensual.
+  - Posicionamiento automático al abrir la app en el periodo financiero activo del día actual.
+  - Nuevo panel **Inicio del periodo mensual** en `Configuración > Perfil` (`BillingCycleSettings`) con botones rápidos (1, 15, 25, 28), selector exacto (1–31), selector de formato del título (**Nombre del mes** vs **Rango de fechas**) y vista previa en tiempo real.
+  - Integrado en todo el dashboard (`MonthSelector`, `MonthSummary`, `TransactionList`, `BudgetList`, `EmotionSummary`, `WalletSummary`), incluyendo histórico 6m/12m/24m/∞ y medias diarias exactas.
+  - **Mejora en el seguimiento de Presupuestos (`BudgetList`)**: las categorías con límite configurado aparecen siempre visibles desde el inicio del ciclo (incluso con `0 €` gastados), ordenadas por porcentaje consumido y mostrando explícitamente el importe **restante** o **excedido** tanto en el presupuesto global como en cada categoría.
+  - Traducciones sincronizadas en los 5 idiomas (`es`, `en`, `gl`, `eu`, `ca`) y documentación actualizada en la ayuda de Configuración.
+
 ## [1.4.39] - 2026-10-15
 
 ### Added

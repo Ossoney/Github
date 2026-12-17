@@ -45,7 +45,8 @@ export function VersionHelp() {
             borderColor: 'border-amber-500/20',
             items: [
                 { name: 'Límites de Presupuesto', desc: t('help_budgets_desc') },
-                { name: 'Cobros y Pagos Fijos', desc: t('help_recurring_desc') }
+                { name: 'Cobros y Pagos Fijos', desc: t('help_recurring_desc') },
+                { name: t('help_billing_cycle_name') || 'Ciclo mensual personalizado', desc: t('help_billing_cycle_desc') }
             ]
         },
         {

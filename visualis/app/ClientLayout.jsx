@@ -14,7 +14,7 @@ import { WhatsNewModal } from '@/components/ui/WhatsNewModal'
 import { logger } from '@/lib/logger'
 
 export function ClientLayout({ children }) {
-    const { setSelectedWalletId } = useStore()
+    const { setSelectedWalletId, setMonthStartDay, setPeriodLabelMode } = useStore()
 
     // ... (keep existing useEffect)
     // Check for recurring transactions & Theme on mount
@@ -67,6 +67,12 @@ export function ClientLayout({ children }) {
                 const settings = await db.settings.get('global')
                 if (settings?.lastSelectedWalletId !== undefined) {
                     setSelectedWalletId(settings.lastSelectedWalletId)
+                }
+                if (settings?.monthStartDay !== undefined) {
+                    setMonthStartDay(settings.monthStartDay, false)
+                }
+                if (settings?.periodLabelMode !== undefined) {
+                    setPeriodLabelMode(settings.periodLabelMode, false)
                 }
             } catch (err) {
                 console.error("Error loading initial settings:", err)

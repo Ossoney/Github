@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Sparkles, Palette, Layers, Zap, X, TrendingUp } from 'lucide-react'
+import { Sparkles, Palette, Layers, Zap, X, TrendingUp, CalendarRange } from 'lucide-react'
 import { APP_VERSION, APP_VERSION_DATE } from '@/lib/version'
 
 export function WhatsNewModal() {
@@ -61,6 +61,19 @@ export function WhatsNewModal() {
                 </div>
 
                 <div className="p-6 space-y-4 max-h-[62vh] overflow-y-auto">
+
+                    {/* Feature: Custom Monthly Billing Cycle */}
+                    <div className="flex gap-4 p-4 bg-slate-800/40 rounded-xl border border-slate-700/50 hover:border-sky-500/30 transition-colors">
+                        <div className="w-10 h-10 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center shrink-0">
+                            <CalendarRange className="w-5 h-5 text-sky-400" />
+                        </div>
+                        <div>
+                            <h3 className="font-bold text-slate-100 text-sm">Ciclo Mensual Personalizado (ej. del 25 al 24)</h3>
+                            <p className="text-[12px] text-slate-400 mt-1 leading-relaxed">
+                                Ahora puedes elegir en <span className="text-sky-400 font-semibold">Configuración &gt; Perfil</span> el día exacto en el que empieza tu mes financiero (1–31). Todo el dashboard, presupuestos, gráficos históricos y medias diarias se adaptan automáticamente a tu ciclo de nómina.
+                            </p>
+                        </div>
+                    </div>
 
                     {/* Feature 0: Multi-month Interactive Chart Scales */}
                     <div className="flex gap-4 p-4 bg-slate-800/40 rounded-xl border border-slate-700/50 hover:border-sky-500/30 transition-colors">

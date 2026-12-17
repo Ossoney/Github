@@ -5,16 +5,16 @@ import { useLanguage } from '@/lib/i18n'
 import { Money } from '@/components/ui/Money' // Import Money
 
 import { useStore } from '@/hooks/useStore'
-import { startOfMonth, endOfMonth, isToday, isYesterday, format, formatDistanceToNow, differenceInCalendarDays } from 'date-fns'
+import { isToday, isYesterday, format, formatDistanceToNow, differenceInCalendarDays } from 'date-fns'
+import { getPeriodRange } from '@/lib/period'
 
 export function TransactionList() {
-    const { openTransactionModal, currentDate, selectedWalletId } = useStore()
+    const { openTransactionModal, currentDate, selectedWalletId, monthStartDay } = useStore()
     const { t, tCategory, locale, language } = useLanguage()
 
     const transactions = useLiveQuery(async () => {
         // ... (existing query logic)
-        const start = startOfMonth(currentDate)
-        const end = endOfMonth(currentDate)
+        const { start, end } = getPeriodRange(currentDate, monthStartDay)
 
         const rawTxs = await db.transactions
             .where('date')
@@ -38,7 +38,7 @@ export function TransactionList() {
             wallet: walletMap.get(tx.walletId),
             toWallet: tx.toWalletId ? walletMap.get(tx.toWalletId) : null
         }));
-    }, [currentDate, selectedWalletId])
+    }, [currentDate, selectedWalletId, monthStartDay])
 
     if (!transactions?.length) {
         return (

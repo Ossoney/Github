@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/lib/db'
-import { startOfMonth, endOfMonth, subMonths, format } from 'date-fns'
+import { subMonths, format } from 'date-fns'
+import { getPeriodRange, getPeriodAnchorForDate, formatPeriodRange } from '@/lib/period'
 import { ArrowUpCircle, ArrowDownCircle, ChevronDown, ChevronUp, BarChart3, PieChart, TrendingUp, TrendingDown, Trophy, Flame, Target, Minus, Zap, Infinity as InfinityIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/hooks/useStore'
@@ -10,7 +11,7 @@ import { Money } from '@/components/ui/Money'
 import { usePrivacy } from '@/lib/privacy'
 
 export function MonthSummary({ expandedType, onExpand }) {
-    const { currentDate, selectedWalletId } = useStore()
+    const { currentDate, selectedWalletId, monthStartDay } = useStore()
     const { t, tCategory, locale } = useLanguage()
     const { isPrivacyMode } = usePrivacy()
 
@@ -34,18 +35,17 @@ export function MonthSummary({ expandedType, onExpand }) {
         }
 
         if (!firstTx) return 0
-        const now = new Date()
-        const first = new Date(firstTx.date)
-        const months = (now.getFullYear() - first.getFullYear()) * 12 + (now.getMonth() - first.getMonth())
+        const nowAnchor = getPeriodAnchorForDate(new Date(), monthStartDay)
+        const firstAnchor = getPeriodAnchorForDate(new Date(firstTx.date), monthStartDay)
+        const months = (nowAnchor.getFullYear() - firstAnchor.getFullYear()) * 12 + (nowAnchor.getMonth() - firstAnchor.getMonth())
         return Math.max(0, months)
-    }, [selectedWalletId])
+    }, [selectedWalletId, monthStartDay])
 
     const showHistoryOptions = availableMonths >= 6
 
     // 1. Current Month Stats
     const stats = useLiveQuery(async () => {
-        const start = startOfMonth(currentDate)
-        const end = endOfMonth(currentDate)
+        const { start, end } = getPeriodRange(currentDate, monthStartDay)
 
         let query = db.transactions.where('date').between(start, end, true, true)
 
@@ -109,8 +109,7 @@ export function MonthSummary({ expandedType, onExpand }) {
         breakdown.expense = groupByCategory('expense')
 
         // 1.1 Previous Month Stats for comparison
-        const prevStart = startOfMonth(subMonths(currentDate, 1))
-        const prevEnd = endOfMonth(subMonths(currentDate, 1))
+        const { start: prevStart, end: prevEnd } = getPeriodRange(subMonths(currentDate, 1), monthStartDay)
         const prevTxsRaw = await db.transactions.where('date').between(prevStart, prevEnd, true, true).toArray()
         const prevTxs = selectedWalletId
             ? prevTxsRaw.filter(t => t.walletId === selectedWalletId)
@@ -121,7 +120,7 @@ export function MonthSummary({ expandedType, onExpand }) {
         const prevResult = prevIncome - prevExpense
 
         return { income, expense, result: income - expense, breakdown, prevIncome, prevExpense, prevResult }
-    }, [currentDate, selectedWalletId])
+    }, [currentDate, selectedWalletId, monthStartDay])
 
     // 2. Historical Stats (Dynamic Limit)
     const history = useLiveQuery(async () => {
@@ -131,8 +130,7 @@ export function MonthSummary({ expandedType, onExpand }) {
         const data = []
         for (let i = limit - 1; i >= 0; i--) {
             const date = subMonths(currentDate, i)
-            const start = startOfMonth(date)
-            const end = endOfMonth(date)
+            const { start, end, daysCount } = getPeriodRange(date, monthStartDay)
             const txsRaw = await db.transactions.where('date').between(start, end, true, true).toArray()
             const txs = selectedWalletId
                 ? txsRaw.filter(t => t.walletId === selectedWalletId)
@@ -148,6 +146,8 @@ export function MonthSummary({ expandedType, onExpand }) {
             data.push({
                 month: monthLabel,
                 fullDate: date,
+                daysCount,
+                rangeLabel: formatPeriodRange(date, monthStartDay, locale),
                 income: inc,
                 expense: exp,
                 result: inc - exp
@@ -155,8 +155,8 @@ export function MonthSummary({ expandedType, onExpand }) {
         }
 
         // Calculate Top Categories for the entire period
-        const startPeriod = startOfMonth(subMonths(currentDate, limit - 1))
-        const endPeriod = endOfMonth(currentDate)
+        const startPeriod = getPeriodRange(subMonths(currentDate, limit - 1), monthStartDay).start
+        const endPeriod = getPeriodRange(currentDate, monthStartDay).end
         const periodTxsRaw = await db.transactions.where('date').between(startPeriod, endPeriod, true, true).toArray()
         const periodTxs = selectedWalletId
             ? periodTxsRaw.filter(t => t.walletId === selectedWalletId)
@@ -198,7 +198,7 @@ export function MonthSummary({ expandedType, onExpand }) {
             months: data,
             topCategories
         }
-    }, [currentDate, locale, historyLimit, viewMode, showHistoryOptions, selectedWalletId, availableMonths, expandedType])
+    }, [currentDate, locale, historyLimit, viewMode, showHistoryOptions, selectedWalletId, availableMonths, expandedType, monthStartDay])
 
     const handleExpand = (type) => {
         if (onExpand) {
@@ -348,6 +348,7 @@ export function MonthSummary({ expandedType, onExpand }) {
 
         // Total days in period for daily average metric
         const totalDays = monthsData.reduce((acc, h) => {
+            if (h.daysCount) return acc + h.daysCount
             if (h.fullDate) {
                 return acc + new Date(h.fullDate.getFullYear(), h.fullDate.getMonth() + 1, 0).getDate()
             }
@@ -403,7 +404,10 @@ export function MonthSummary({ expandedType, onExpand }) {
                     <div className="text-xs">
                         {activePt ? (
                             <div className={cn("inline-flex items-center gap-2 px-3 py-1 rounded-xl border font-bold text-xs shadow-sm", badgeBg)}>
-                                <span className="capitalize text-[11px] opacity-90">{format(activePt.fullDate, 'MMMM yyyy', { locale })}:</span>
+                                <span className="capitalize text-[11px] opacity-90">
+                                    {format(activePt.fullDate, 'MMMM yyyy', { locale })}
+                                    {activePt.rangeLabel ? ` (${activePt.rangeLabel})` : ''}:
+                                </span>
                                 <Money 
                                     amount={getValue(activePt)} 
                                     showDecimals={false} 

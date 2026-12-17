@@ -8,7 +8,7 @@
 > 2. `guia_acceso.md` (Para procesos de instalación y acceso)
 > 3. `estado_proyecto.md` (Este documento, para el estado actual, UX y Changelog)
 
-El proyecto **Finanzas Visuales** (v1.4.41) es una aplicación web de contabilidad personal diseñada bajo una arquitectura **"Local-First"**. Esto significa que los datos se almacenan directamente en el dispositivo del usuario utilizando IndexedDB, descartando el uso de bases de datos externas para garantizar la máxima privacidad y velocidad.
+El proyecto **Finanzas Visuales** (v1.4.42) es una aplicación web de contabilidad personal diseñada bajo una arquitectura **"Local-First"**. Esto significa que los datos se almacenan directamente en el dispositivo del usuario utilizando IndexedDB, descartando el uso de bases de datos externas para garantizar la máxima privacidad y velocidad.
 
 ## Tecnologías Principales
 
@@ -24,13 +24,24 @@ El proyecto **Finanzas Visuales** (v1.4.41) es una aplicación web de contabilid
 
 ## Estado Actual y Funcionalidades
 
-- **Dashboard Principal:** Resumen global, visualización histórica (6m, 12m, 24m y infinito) y filtrado de contexto.
+- **Dashboard Principal:** Resumen global, ciclo mensual personalizable (día de inicio 1–31), visualización histórica (6m, 12m, 24m e infinito) y filtrado de contexto.
 - **Transacciones Integrales:** Registro con notas, etiquetas (`#`), estado de ánimo, transacciones divididas y calculadora integrada.
 - **Gestor de Wallets/Proyectos:** Soporte multi-cuenta y traspasos entre cuentas propias.
 - **Seguridad y Privacidad:** Almacenamiento exclusivamente local, modo privacidad y copias de seguridad (JSON/Excel).
 - **Hábitos:** Rastreador de rutinas con metas semanales, efectos visuales y recordatorios inteligentes.
 - **Personalización Visual:** 10 temas artísticos (incluyendo **Futurismo Dinámico**, **Fauvismo Salvaje**, **Bauhaus Constructivista**, **Brutalismo Ácido**, **Cyberpunk Neón**, **Ukiyo-e**, **Mondrian**, **Pop Art** y **Vino Selecto**) y perfiles personalizados.
 - **Diagnóstico y Logging:** Sistema local de registro de errores y eventos en `visualis.log` en la carpeta raíz del programa.
+
+## 🗓️ Sesión 2026-12-17 — Estado al Cierre
+
+### ✅ Completado Hoy
+- **Ciclo Mensual Personalizado / Día de Inicio del Periodo (v1.4.42)**:
+  - Implementado motor de cálculo de ciclos financieros en `lib/period.js` (días 1–31, ajuste automático en meses cortos, etiquetado por el mes donde caen la mayoría de los días).
+  - Persistido `monthStartDay` en IndexedDB (`db.settings`) y gestionado desde `hooks/useStore.js` con navegación segura vía `date-fns` y carga inicial en `app/ClientLayout.jsx`.
+  - Actualizados todos los componentes del dashboard (`MonthSelector`, `MonthSummary`, `TransactionList`, `BudgetList`, `EmotionSummary`, `WalletSummary`) para respetar el periodo personalizado, mostrar el rango `25 nov – 24 dic` y calcular medias diarias sobre los días reales del ciclo.
+  - Añadida tarjeta interactiva `BillingCycleSettings` en **Configuración > Perfil** con accesos rápidos (1, 15, 25, 28), selector 1–31, preferencia de formato del título (`Nombre del mes` vs `Rango de fechas`) y vista previa en vivo.
+  - Mejorado `BudgetList.jsx`: muestra siempre las categorías con presupuesto configurado desde `0 €` gastados, ordena por porcentaje consumido y añade indicador explícito de importe restante (`Restan X €`) o excedido (`Excedido en X €`) junto a traducción de categorías.
+  - Añadidas traducciones en los 5 idiomas (`es`, `en`, `gl`, `eu`, `ca`, 307 claves sincronizadas) y actualizados `VersionHelp.jsx`, `WhatsNewModal.jsx`, `caracteristicas.md`, `CHANGELOG.md` y `estado_proyecto.md`.
 
 ## 🗓️ Sesión 2026-10-15 — Estado al Cierre
 

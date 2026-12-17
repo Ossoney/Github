@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { ChevronLeft, User, LayoutGrid, Calculator, Repeat, Tag, Wallet, Palette, Database, HelpCircle, Shield } from 'lucide-react'
-import { ProfileSettings, ThemeSettings, LanguageSettings, CurrencySettings } from '@/components/settings/SystemSettings'
+import { ProfileSettings, ThemeSettings, LanguageSettings, CurrencySettings, BillingCycleSettings } from '@/components/settings/SystemSettings'
 import { SecuritySettings } from '@/components/settings/SecuritySettings'
 import { DataSettings } from '@/components/settings/DataSettings'
 import { AccountManager } from '@/components/settings/AccountManager'
@@ -88,6 +88,7 @@ export default function SettingsPage() {
                             <div className="space-y-6">
                                 <LanguageSettings />
                                 <CurrencySettings />
+                                <BillingCycleSettings />
                             </div>
                         </div>
                     )}

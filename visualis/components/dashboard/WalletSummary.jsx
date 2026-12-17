@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '@/lib/db'
 import { useStore } from '@/hooks/useStore'
-import { startOfMonth, endOfMonth } from 'date-fns'
+import { getPeriodRange } from '@/lib/period'
 import { cn } from '@/lib/utils'
 import { Wallet, CreditCard, PiggyBank, TrendingUp, TrendingDown } from 'lucide-react'
 import { useLanguage } from '@/lib/i18n'
@@ -14,12 +14,11 @@ const ICONS = {
 }
 
 export function WalletSummary() {
-    const { currentDate, selectedWalletId, setSelectedWalletId } = useStore()
+    const { currentDate, selectedWalletId, setSelectedWalletId, monthStartDay } = useStore()
     const { t } = useLanguage()
 
     const data = useLiveQuery(async () => {
-        const start = startOfMonth(currentDate)
-        const end = endOfMonth(currentDate)
+        const { start, end } = getPeriodRange(currentDate, monthStartDay)
 
         const allWallets = await db.wallets.toArray()
         const wallets = allWallets
@@ -43,7 +42,7 @@ export function WalletSummary() {
                 monthExpense
             }
         })
-    }, [currentDate])
+    }, [currentDate, monthStartDay])
 
     if (!data || data.length === 0) return null
 
