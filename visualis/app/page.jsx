@@ -6,6 +6,7 @@ import { TransactionList } from '@/components/dashboard/TransactionList'
 import { MonthSelector } from '@/components/dashboard/MonthSelector'
 import { TransactionForm } from '@/components/dashboard/TransactionForm'
 import { BudgetList } from '@/components/dashboard/BudgetList'
+import { BudgetJumpPill } from '@/components/dashboard/BudgetJumpPill'
 import { MonthSummary } from '@/components/dashboard/MonthSummary'
 import { EmotionSummary } from '@/components/dashboard/EmotionSummary'
 
@@ -100,6 +101,9 @@ export default function Dashboard() {
                 <div className="mt-4">
                     <EmotionSummary />
                 </div>
+                <div className="mt-4 mb-4 flex justify-end">
+                    <BudgetJumpPill targetId="budgets-section" />
+                </div>
             </section>
 
             {/* Wallets Section (Hidden per user request, but kept in code) */}
@@ -126,7 +130,7 @@ export default function Dashboard() {
                 </section>
 
                 {/* Budgets Section (Right) */}
-                <section className="h-full flex flex-col">
+                <section id="budgets-section" className="h-full flex flex-col scroll-mt-6">
                     <div className="flex items-center justify-between mb-4 min-h-[3rem]">
                         <h2 className="text-lg font-semibold text-slate-200">{t('dashboard_monthly_budget')}</h2>
                     </div>

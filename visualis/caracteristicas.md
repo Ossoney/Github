@@ -1,4 +1,4 @@
-# 🌟 VISUALIS v1.4.42 (Diciembre 2026) - Guía de Funcionalidades
+# 🌟 VISUALIS v1.4.43 (Diciembre 2026) - Guía de Funcionalidades
 
 Visualis es una aplicación de gestión financiera personal diseñada para ser privada, potente y visualmente atractiva. A continuación se detallan todas sus capacidades:
 
@@ -53,7 +53,7 @@ Visualis es una aplicación de gestión financiera personal diseñada para ser p
 
 * **Límites Mensuales**: Establecimiento de techos de gasto por categoría (ej. Máximo 200€ en Ocio al mes).
 * **Seguimiento Visual**: Barras de progreso que indican porcentaje gastado vs disponible.
-* **Alertas Visuales**: Indicadores de color (verde ≤ 80%, naranja 81–99%, rojo ≥ 100%) con visibilidad permanente de categorías presupuestadas desde 0 € gastados y desglose explícito del importe **restante** o **excedido**.
+* **Alertas Visuales**: Indicadores de color (verde ≤ 80%, naranja 81–99%, rojo ≥ 100%) con visibilidad permanente de categorías presupuestadas desde 0 € gastados, desglose explícito del importe **restante** o **excedido**, y **píldora de acceso rápido** en la parte superior del Dashboard que muestra el `%` consumido y desplaza suavemente hasta la sección de Presupuestos con un toque.
 
 ### **Transacciones Recurrentes**
 

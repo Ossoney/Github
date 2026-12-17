@@ -1,5 +1,13 @@
 # 📜 Changelog - VISUALIS
 
+## [1.4.43] - 2026-12-17
+
+### Added
+
+- **Píldora de Acceso Rápido a Presupuestos en el Dashboard (`BudgetJumpPill`)**:
+  - Nuevo botón resumen interactivo ubicado sobre el listado de transacciones que muestra el `%` de cumplimiento del presupuesto del periodo (con semáforo verde/naranja/rojo) y el importe restante o excedido.
+  - Al pulsarlo realiza un desplazamiento suave (`scrollIntoView`) directo hasta la sección **Presupuesto del Mes** (`#budgets-section`), evitando tener que recorrer manualmente listas largas de movimientos en móvil.
+
 ## [1.4.42] - 2026-12-17
 
 ### Added

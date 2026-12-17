@@ -8,7 +8,7 @@
 > 2. `guia_acceso.md` (Para procesos de instalación y acceso)
 > 3. `estado_proyecto.md` (Este documento, para el estado actual, UX y Changelog)
 
-El proyecto **Finanzas Visuales** (v1.4.42) es una aplicación web de contabilidad personal diseñada bajo una arquitectura **"Local-First"**. Esto significa que los datos se almacenan directamente en el dispositivo del usuario utilizando IndexedDB, descartando el uso de bases de datos externas para garantizar la máxima privacidad y velocidad.
+El proyecto **Finanzas Visuales** (v1.4.43) es una aplicación web de contabilidad personal diseñada bajo una arquitectura **"Local-First"**. Esto significa que los datos se almacenan directamente en el dispositivo del usuario utilizando IndexedDB, descartando el uso de bases de datos externas para garantizar la máxima privacidad y velocidad.
 
 ## Tecnologías Principales
 
@@ -35,6 +35,9 @@ El proyecto **Finanzas Visuales** (v1.4.42) es una aplicación web de contabilid
 ## 🗓️ Sesión 2026-12-17 — Estado al Cierre
 
 ### ✅ Completado Hoy
+- **Píldora de Acceso Rápido a Presupuestos (`BudgetJumpPill`) (v1.4.43)**:
+  - Creado componente `components/dashboard/BudgetJumpPill.jsx` sincronizado con el periodo personalizado y filtro de cuenta.
+  - Integrado en `app/page.jsx` con indicador de cumplimiento (`%` + semáforo + restante/excedido) y scroll suave directo hacia `#budgets-section`.
 - **Ciclo Mensual Personalizado / Día de Inicio del Periodo (v1.4.42)**:
   - Implementado motor de cálculo de ciclos financieros en `lib/period.js` (días 1–31, ajuste automático en meses cortos, etiquetado por el mes donde caen la mayoría de los días).
   - Persistido `monthStartDay` en IndexedDB (`db.settings`) y gestionado desde `hooks/useStore.js` con navegación segura vía `date-fns` y carga inicial en `app/ClientLayout.jsx`.
